@@ -224,19 +224,24 @@ export class DeckService {
         action: "reservation-app-cleanup", detail: `Removed ${removed} new apps` });
     });
   }
-  private async recoverStuckAndroidAppCleanup(session: Session): Promise<boolean> {
+  private async recoverStuckAppCleanup(session: Session): Promise<boolean> {
     if (this.shuttingDown) return false;
     const device = this.device(session.deviceId);
-    if (!isAndroidEmulator(device)) return false;
+    const android = isAndroidEmulator(device);
+    const appleSimulator = device.kind === "virtual" && device.connection.type === "simulator";
+    if (!android && !appleSimulator) return false;
     const lastRecovery = this.appCleanupRecoveryAt.get(session.id) ?? 0;
     if (Date.now() - lastRecovery < 5 * 60_000) return false;
-    const groupMember = session.groupId
-      ? this.store.groups().find((group) => group.id === session.groupId)
-          ?.members.find((member) => member.sessionId === session.id)
-      : undefined;
-    const candidate = this.store.warmDevice(device.id)?.simulatorLaunch ?? groupMember?.simulatorLaunch;
-    const ownership = await this.adapters.ownedAndroidLaunch(device, candidate);
-    if (!ownership) return false;
+    let ownership: SimulatorLaunchOwnership | undefined;
+    if (android) {
+      const groupMember = session.groupId
+        ? this.store.groups().find((group) => group.id === session.groupId)
+            ?.members.find((member) => member.sessionId === session.id)
+        : undefined;
+      const candidate = this.store.warmDevice(device.id)?.simulatorLaunch ?? groupMember?.simulatorLaunch;
+      ownership = await this.adapters.ownedAndroidLaunch(device, candidate);
+      if (!ownership) return false;
+    }
     const probe = await this.adapters.fleetProbe(device, ownership);
     if (probe.state !== "unresponsive" || !probe.restartable) return false;
     this.appCleanupRecoveryAt.set(session.id, Date.now());
@@ -251,7 +256,9 @@ export class DeckService {
         sessionId: session.id,
         owner: session.owner,
         action: "reservation-app-cleanup-recovery",
-        detail: `Stopped unresponsive Deck-owned Android emulator (${probe.detail}) before retrying app cleanup`,
+        detail: android
+          ? `Stopped unresponsive Deck-owned Android emulator (${probe.detail}) before retrying app cleanup`
+          : `Stopped unresponsive Apple simulator (${probe.detail}) before retrying app cleanup`,
       });
       return true;
     } finally {
@@ -2509,7 +2516,7 @@ export class DeckService {
           let finalError: unknown = error;
           if (failures >= 2) {
             try {
-              if (await this.recoverStuckAndroidAppCleanup(s)) {
+              if (await this.recoverStuckAppCleanup(s)) {
                 await this.removeReservationApps(s);
                 this.appCleanupRetry.delete(s.id);
                 this.appCleanupFailures.delete(s.id);

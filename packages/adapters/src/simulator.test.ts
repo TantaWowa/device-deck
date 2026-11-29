@@ -269,6 +269,37 @@ test("simulator launch and close are idempotent without affecting another booted
   );
   assert.equal(booted.calls.filter((c) => c.args[1] === "shutdown").length, 1);
 });
+test("closing a wedged simulator skips bootstatus and waits through Shutting Down", async () => {
+  let state = "Booted";
+  let shuttingDownChecks = 0;
+  const calls: string[][] = [];
+  const execute: typeof run = async (_command, args) => {
+    calls.push(args);
+    if (args[1] === "bootstatus") throw new Error("xcrun: Timed out after 15 seconds.");
+    if (args[1] === "shutdown") {
+      state = "Shutting Down";
+      return { stdout: Buffer.alloc(0), stderr: "" };
+    }
+    if (args[1] === "list") {
+      if (state === "Shutting Down" && ++shuttingDownChecks >= 2) state = "Shutdown";
+      return {
+        stdout: Buffer.from(JSON.stringify({
+          devices: {
+            "com.apple.CoreSimulator.SimRuntime.tvOS-18-0": [
+              { udid: "F4B9CA01-BA57-40A0-984D-38B7F91AB8A1", state, isAvailable: true, dataPath: "/tmp" },
+            ],
+          },
+        })),
+        stderr: "",
+      };
+    }
+    return { stdout: Buffer.alloc(0), stderr: "" };
+  };
+  const result = await controlSimulator(simulator, "close", execute);
+  assert.equal(result.state, "shutdown");
+  assert.equal(result.changed, true);
+  assert(!calls.some((args) => args[1] === "bootstatus"));
+});
 test("finishing an externally started simulator does not claim cold-start ownership", async () => {
   const starting = fixture("Booting");
   const result = await controlSimulator(simulator, "launch", starting.execute);
