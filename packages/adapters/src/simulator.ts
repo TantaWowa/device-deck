@@ -174,7 +174,7 @@ export async function controlSimulator(
   beforeLaunch?: () => Promise<void>,
 ) {
   let presentationWarning: string | undefined;
-  const state = await simulatorState(device, execute);
+  const state = await simulatorState(device, execute, action === "launch");
   if (device.connection.type !== "simulator")
     fail("unsupported-lifecycle", "This is not an Apple simulator.");
   if (state === "unavailable")
@@ -229,15 +229,9 @@ export async function controlSimulator(
       presentationWarning = `${device.name} is booted, but Device Deck could not open its Simulator window: ${(error as Error).message}`;
     }
   } else if (state !== "shutdown") {
-    try {
-      await execute("xcrun", ["simctl", "shutdown", udid], 60000);
-    } catch (error) {
-      if ((await simulatorState(device, execute)) !== "shutdown") throw error;
-    }
+    await shutdownSimulatorForCleanup(device, udid, execute);
   }
-  // A launch has just waited for `bootstatus -b`. Repeating the 2-second
-  // readiness probe here fails a finished boot whenever the host is busy.
-  const current = await simulatorState(device, execute, action !== "launch");
+  const current = await simulatorState(device, execute, false);
   const expected = action === "launch" ? "booted" : "shutdown";
   if (current !== expected)
     fail(

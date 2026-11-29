@@ -4060,6 +4060,102 @@ test("Android reservation app cleanup never stops a healthy or externally-owned 
   } finally { await cleanup(); }
 });
 
+test("Apple simulator reservation app cleanup recovers an unresponsive simulator after repeated failures", async () => {
+  const { deck, adapters, cleanup } = await setup();
+  let cleanupCalls = 0;
+  let closed = 0;
+  let probeState = "unresponsive";
+  adapters.verifyIdentity = async (d) => d;
+  adapters.reservationApps = async () => ({
+    list: async () => ["com.example.existing"],
+    remove: async () => {},
+  });
+  adapters.fleetProbe = async () => ({
+    state: probeState,
+    detail: probeState === "unresponsive" ? "CoreSimulator reports Booted but the OS readiness probe timed out." : "Simulator running",
+    restartable: probeState === "unresponsive",
+  });
+  adapters.simulator = async (d, action) => {
+    if (action === "close") closed++;
+    return { deviceId: d.id, action, state: "shutdown", changed: true };
+  };
+  adapters.cleanupDevice = async () => {
+    cleanupCalls++;
+    if (closed === 0) throw new DeckError("adapter-failed", "xcrun: Timed out after 15 seconds.", 502);
+    return { removedApps: 1, state: "shutdown" };
+  };
+  try {
+    const config = structuredClone(deck.config.config);
+    config.settings.reservationAppCleanup = true;
+    config.devices[0] = {
+      ...config.devices[0],
+      platform: "Apple",
+      kind: "virtual",
+      connection: { type: "simulator", udid: "F4B9CA01-BA57-40A0-984D-38B7F91AB8A1", os: "ios" },
+    };
+    await deck.execute("config.save", { config, revision: deck.config.revision });
+    deck.store.putWarmDevice({ deviceId: "one", lastUsedAt: Date.now() });
+    const held = await reserve(deck, "one");
+    const release = { sessionId: held.session.id, leaseToken: held.leaseToken };
+
+    await assert.rejects(deck.execute("sessions.release", release), /Timed out after 15 seconds/);
+    assert.equal(deck.store.session(held.session.id).state, "closing");
+    assert.equal(closed, 0);
+
+    await deck.execute("sessions.release", release);
+    assert.equal(deck.store.session(held.session.id).state, "closed");
+    assert.equal(closed, 1);
+    assert.equal(cleanupCalls, 3);
+    assert.equal(deck.store.warmDevice("one"), undefined);
+    const history = deck.store.events();
+    assert.ok(history.some((event) => event.action === "reservation-app-cleanup-recovery" && /Apple simulator/.test(event.detail)));
+    assert.ok(history.some((event) => event.action === "reservation-app-cleanup" && event.detail === "Removed 1 new apps"));
+  } finally { await cleanup(); }
+});
+
+test("Apple simulator reservation app cleanup never stops a healthy simulator", async () => {
+  const { deck, adapters, cleanup } = await setup();
+  let closed = 0;
+  let allowCleanup = false;
+  adapters.verifyIdentity = async (d) => d;
+  adapters.reservationApps = async () => ({
+    list: async () => ["com.example.existing"],
+    remove: async () => {},
+  });
+  adapters.fleetProbe = async () => ({
+    state: "healthy",
+    detail: "Simulator running",
+    restartable: false,
+  });
+  adapters.simulator = async (d, action) => {
+    if (action === "close") closed++;
+    return { deviceId: d.id, action, state: "shutdown", changed: true };
+  };
+  adapters.cleanupDevice = async () => {
+    if (allowCleanup) return { removedApps: 0, state: "booted" };
+    throw new DeckError("simulator-cleanup-failed", "Removed 0 of 1 user-installed apps.", 502);
+  };
+  try {
+    const config = structuredClone(deck.config.config);
+    config.settings.reservationAppCleanup = true;
+    config.devices[0] = {
+      ...config.devices[0],
+      platform: "Apple",
+      kind: "virtual",
+      connection: { type: "simulator", udid: "F4B9CA01-BA57-40A0-984D-38B7F91AB8A1", os: "ios" },
+    };
+    await deck.execute("config.save", { config, revision: deck.config.revision });
+    const held = await reserve(deck, "one");
+    const release = { sessionId: held.session.id, leaseToken: held.leaseToken };
+
+    await assert.rejects(deck.execute("sessions.release", release), /Removed 0 of 1/);
+    await assert.rejects(deck.execute("sessions.release", release), /Removed 0 of 1/);
+    assert.equal(closed, 0);
+    allowCleanup = true;
+    await deck.execute("sessions.release", release);
+  } finally { await cleanup(); }
+});
+
 test("fleet health restarts an orphaned Deck-owned Android emulator without a warm record", async (t) => {
   const { deck, adapters, cleanup } = await setup();
   let now = Date.now();
