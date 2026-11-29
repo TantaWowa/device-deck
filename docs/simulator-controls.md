@@ -245,9 +245,10 @@ Enable **Remove apps installed during reservations** or set
 IDs before handing out a single or group reservation. At release or expiry it
 removes newly added user apps. A failed cleanup keeps the device reserved
 while Device Deck retries. If cleanup fails repeatedly on an unresponsive
-Deck-owned Android emulator, Device Deck verifies the process is unresponsive,
-stops that marked emulator process, and retries app removal on a fresh headless
-boot so the device does not stay locked in `closing`. The app records survive service restarts. Virtual
+Deck-owned Android emulator or Apple virtual simulator, Device Deck verifies
+the device is unresponsive, stops the stuck emulator or simulator, and retries
+app removal on a fresh headless boot so the device does not stay locked in
+`closing`. The app records survive service restarts. Virtual
 devices also clear additions since the last baseline before the next handoff.
 A replacement build with an existing app ID counts as the same app.
 
