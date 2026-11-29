@@ -67,7 +67,7 @@ test("updater binds requested version and architecture to the Device Deck packag
   const expanded = path.join(scratch, "expanded");
   const contents = path.join(expanded, "component.pkg/Payload/Applications/Device Deck.app/Contents");
   await mkdir(path.join(contents, "Resources"), { recursive: true });
-  await writeFile(path.join(expanded, "Distribution"), '<installer-gui-script><pkg-ref id="com.tantawowa.device-deck">component.pkg</pkg-ref></installer-gui-script>');
+  await writeFile(path.join(expanded, "Distribution"), '<installer-gui-script minSpecVersion="2"><choice id="default"><pkg-ref id="com.tantawowa.device-deck"/></choice><pkg-ref id="com.tantawowa.device-deck" version="0.9.0" onConclusion="none">#component.pkg</pkg-ref><pkg-ref id="com.tantawowa.device-deck"><bundle-version><bundle id="com.tantawowa.device-deck" path="Applications/Device Deck.app"/></bundle-version></pkg-ref></installer-gui-script>');
   const packageInfo = path.join(expanded, "component.pkg/PackageInfo");
   const correctPackage = '<pkg-info identifier="com.tantawowa.device-deck" version="0.9.0" install-location="/"/>';
   await writeFile(packageInfo, correctPackage);
@@ -77,6 +77,13 @@ test("updater binds requested version and architecture to the Device Deck packag
   await writeFile(metadataFile, JSON.stringify(metadata));
   const args = ["--check-package-metadata", expanded, "0.9.0-beta.2", "0.9.0-beta.1", "arm64"];
   assert.match((await exec(executable, args)).stdout, /metadata matches/);
+  await writeFile(path.join(expanded, "Distribution"), '<installer-gui-script><pkg-ref id="com.tantawowa.device-deck">component.pkg</pkg-ref></installer-gui-script>');
+  assert.match((await exec(executable, args)).stdout, /metadata matches/);
+  for (const badRef of ["#other.pkg", "../component.pkg", "https://example.com/component.pkg"]) {
+    await writeFile(path.join(expanded, "Distribution"), `<installer-gui-script><pkg-ref id="com.tantawowa.device-deck">${badRef}</pkg-ref></installer-gui-script>`);
+    await assert.rejects(exec(executable, args), /unexpected package/);
+  }
+  await writeFile(path.join(expanded, "Distribution"), '<installer-gui-script><pkg-ref id="com.tantawowa.device-deck">#component.pkg</pkg-ref></installer-gui-script>');
   for (const changed of [
     { application: "com.tantawowa.other-product" }, { arch: "x64" },
     { version: "0.9.0-beta.3" }, { media: "external" }, { signing: "ad-hoc" },

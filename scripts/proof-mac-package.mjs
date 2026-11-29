@@ -45,6 +45,12 @@ try {
       assert.equal(digest(await readFile(path.join(packagedApp, relative))), digest(await readFile(file)), `Installer payload differs from staged app: ${relative}`);
     }
     assert.equal(await readFile(path.join(expanded, "component.pkg/Scripts/preinstall"), "utf8"), preinstall);
+    if (distribution.signing === "developer-id-notarized") {
+      const checked = await exec(path.join(app, "Contents/MacOS/device-deck-service"), [
+        "--check-package-metadata", expanded, distribution.version, "0.0.1", distribution.arch,
+      ]);
+      assert.match(checked.stdout, /metadata matches/);
+    }
   }
   const help = await command(["--help"]);
   assert.match(help.stdout, /Device Deck/);
