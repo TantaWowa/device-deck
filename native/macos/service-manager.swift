@@ -212,11 +212,12 @@ func validateExpandedPackage(_ expanded: String, requestedVersion: String, insta
     let distributionXML = try XMLDocument(contentsOf: URL(fileURLWithPath: expanded + "/Distribution"), options: [.nodeLoadExternalEntitiesNever])
     guard distributionXML.rootElement()?.name == "installer-gui-script" else { try fail("The installer distribution is invalid.") }
     let references = try distributionXML.nodes(forXPath: "//pkg-ref")
+    let isComponentReference: (String) -> Bool = { $0 == "component.pkg" || $0 == "#component.pkg" }
     guard !references.isEmpty, references.allSatisfy({ node in
         guard let reference = node as? XMLElement, reference.attribute(forName: "id")?.stringValue == bundleIdentifier else { return false }
         let target = reference.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return target.isEmpty || target == "component.pkg"
-    }), references.contains(where: { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) == "component.pkg" }) else {
+        return target.isEmpty || isComponentReference(target)
+    }), references.contains(where: { isComponentReference($0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") }) else {
         try fail("The installer references an unexpected package.")
     }
     let component = expanded + "/component.pkg"
