@@ -13,16 +13,45 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
     private var setupWindow: NSWindow?
     private var setupStack: NSStackView?
     private var setupStatus = NSTextField(wrappingLabelWithString: "Checking this Mac…")
+    private var versionItem: NSMenuItem?
     private var loginItem: NSMenuItem?
     private var busy = false
     private var captureBridge: Process?
     private var sharing: [String: Any] = [:]
+    private var runningServiceVersion: String?
     private var pendingUpdate: String?
     private var pendingUpdateVersion: String?
     private var updateTimer: Timer?
     private var bridgeError: String?
     private var checkedLastUpdate = false
     private let resources = Bundle.main.resourceURL!
+    private var appVersion: String {
+        if let release = Bundle.main.object(forInfoDictionaryKey: "DeviceDeckReleaseVersion") as? String, !release.isEmpty { return release }
+        if let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !short.isEmpty { return short }
+        return "unknown"
+    }
+    private func runningVersionLabel(_ fallback: String? = nil) -> String {
+        let current = fallback?.isEmpty == false ? fallback! : appVersion
+        if let service = runningServiceVersion, !service.isEmpty, service != current {
+            return "\(service) (menu-bar app \(current))"
+        }
+        return runningServiceVersion?.isEmpty == false ? runningServiceVersion! : current
+    }
+    private func updateVersionMenu() {
+        let label = runningVersionLabel()
+        versionItem?.title = "Device Deck \(label)"
+        if updateTimer == nil {
+            statusItem?.button?.toolTip = "Device Deck \(label)"
+        }
+    }
+    private func queryRunningServiceVersion() -> String? {
+        let status = runCLI(["status"])
+        guard status.status == 0,
+              let data = status.text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let version = json["version"] as? String, !version.isEmpty else { return nil }
+        return version
+    }
     private var environment = ProcessInfo.processInfo.environment
     private let arguments = Array(CommandLine.arguments.dropFirst())
     private var serviceOnly: Bool { arguments.contains("--service") }
@@ -118,8 +147,13 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
     private func makeMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: "Device Deck")
-        item.button?.toolTip = "Device Deck"
+        item.button?.toolTip = "Device Deck \(appVersion)"
         let menu = NSMenu()
+        let versionEntry = NSMenuItem(title: "Device Deck \(appVersion)", action: nil, keyEquivalent: "")
+        versionEntry.isEnabled = false
+        menu.addItem(versionEntry)
+        menu.addItem(.separator())
+        versionItem = versionEntry
         for (title, action) in [("Open Device Deck", #selector(openFromMenu)),
                                 ("Mac setup…", #selector(showSetup)),
                                 ("Check for updates…", #selector(checkUpdates)),
@@ -193,6 +227,7 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
         guard let stack = setupStack else { return }
         for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
         let title = text("Set up Device Deck on this Mac", heading: true); title.font = .boldSystemFont(ofSize: 23); stack.addArrangedSubview(title)
+        let versionNote = text("Version \(runningVersionLabel())"); versionNote.textColor = .secondaryLabelColor; stack.addArrangedSubview(versionNote)
         stack.addArrangedSubview(text("One shared workspace for this Mac. Your devices, reservations and captures stay together, including work started by CI."))
         stack.addArrangedSubview(text("Background service", heading: true))
         if sharing["configured"] as? Bool == true {
@@ -250,6 +285,7 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
     private func refreshSetup(openWhenReady: Bool = false) {
         DispatchQueue.global().async {
             let result = self.runCLI(["sharing", "status"])
+            let serviceVersion = self.queryRunningServiceVersion()
             var state = result.text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             if result.status != 0 { state["message"] = result.text }
             if state["isHost"] as? Bool == true {
@@ -258,7 +294,8 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
                 state["users"] = value?["users"]
             }
             DispatchQueue.main.async {
-                self.sharing = state; self.startCaptureBridge(); self.renderSetup()
+                self.sharing = state; self.runningServiceVersion = serviceVersion; self.updateVersionMenu()
+                self.startCaptureBridge(); self.renderSetup()
                 self.showLastUpdateFailure()
                 if openWhenReady {
                     if state["running"] as? Bool == true && UserDefaults.standard.bool(forKey: "macSetupCompleted") { self.openFromMenu() }
@@ -373,23 +410,37 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
         if let file = pendingUpdate { offerInstallation(file); return }
         busy = true
         DispatchQueue.global().async {
+            let serviceVersion = self.queryRunningServiceVersion()
             let result = self.runCLI(["update", "check"])
             let data = result.text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let release = data?["release"] as? [String: Any]
+            let current = data?["currentVersion"] as? String
+            let latest = data?["latestVersion"] as? String ?? release?["version"] as? String
             DispatchQueue.main.async {
                 self.busy = false
+                if let serviceVersion { self.runningServiceVersion = serviceVersion }
+                self.updateVersionMenu()
+                let running = self.runningVersionLabel(current)
                 NSApp.activate(ignoringOtherApps: true)
                 let alert = NSAlert()
                 alert.messageText = "Device Deck updates"
                 if result.status != 0 {
-                    alert.informativeText = data?["message"] as? String ?? "The update check failed. Check your internet connection and try again."
+                    let detail = data?["message"] as? String ?? "The update check failed. Check your internet connection and try again."
+                    alert.informativeText = "Currently running: Device Deck \(running)\n\n\(detail)"
                     alert.addButton(withTitle: "OK"); alert.runModal()
                 } else if data?["available"] as? Bool == true {
-                    alert.informativeText = "Device Deck \(release?["version"] as? String ?? "update") is available. Download the installer, then install when this Mac's device sessions have finished."
+                    let nextVersion = latest ?? "update"
+                    alert.messageText = "Device Deck \(nextVersion) is available"
+                    alert.informativeText = "Currently running: Device Deck \(running)\nNew version: Device Deck \(nextVersion)\n\nDownload the installer, then install when this Mac's device sessions have finished."
                     alert.addButton(withTitle: "Download update"); alert.addButton(withTitle: "Later")
                     if alert.runModal() == .alertFirstButtonReturn { self.downloadUpdate() }
+                } else if let latest {
+                    alert.messageText = "Device Deck is up to date"
+                    alert.informativeText = "Currently running: Device Deck \(running)\nLatest available: Device Deck \(latest)"
+                    alert.addButton(withTitle: "OK"); alert.runModal()
                 } else {
-                    alert.informativeText = data?["message"] as? String ?? "You have the latest available package for this channel."
+                    let detail = data?["message"] as? String ?? "You have the latest available package for this channel."
+                    alert.informativeText = "Currently running: Device Deck \(running)\n\n\(detail)"
                     alert.addButton(withTitle: "OK"); alert.runModal()
                 }
             }
@@ -416,15 +467,17 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
         }
     }
     private func offerInstallation(_ file: String) {
-        let alert = NSAlert(); alert.messageText = "Install Device Deck update?"
-        alert.informativeText = "This updates the shared service for every account on this Mac. Active reservations and recordings must finish first. Open Device Deck clients will disconnect and the menu-bar apps will reopen. macOS will ask an administrator to approve installation. Your configuration and captures are preserved."
+        let target = pendingUpdateVersion ?? "update"
+        let running = runningVersionLabel()
+        let alert = NSAlert(); alert.messageText = "Install Device Deck \(target)?"
+        alert.informativeText = "Currently running: Device Deck \(running)\nNew version: Device Deck \(target)\n\nThis updates the shared service for every account on this Mac. Active reservations and recordings must finish first. Open Device Deck clients will disconnect and the menu-bar apps will reopen. macOS will ask an administrator to approve installation. Your configuration and captures are preserved."
         alert.addButton(withTitle: "Install and reopen"); alert.addButton(withTitle: "Install when idle"); alert.addButton(withTitle: "Later")
         switch alert.runModal() {
         case .alertFirstButtonReturn: installUpdate(file)
         case .alertSecondButtonReturn:
             updateTimer?.invalidate()
             updateTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in self.checkUpdateIdle(file) }
-            statusItem?.button?.toolTip = "Device Deck update is waiting for device sessions to finish"
+            statusItem?.button?.toolTip = "Device Deck \(running) → \(target) waiting for device sessions to finish"
             checkUpdateIdle(file)
         default: break
         }
@@ -439,7 +492,7 @@ final class DeviceDeckApp: NSObject, NSApplicationDelegate {
             let idle = result.status == 0 && data != nil && !sessions.contains { ($0["state"] as? String) != "closed" } && recordings.isEmpty
             DispatchQueue.main.async {
                 self.busy = false
-                if idle { self.updateTimer?.invalidate(); self.updateTimer = nil; self.statusItem?.button?.toolTip = "Device Deck"; self.installUpdate(file) }
+                if idle { self.updateTimer?.invalidate(); self.updateTimer = nil; self.updateVersionMenu(); self.installUpdate(file) }
             }
         }
     }

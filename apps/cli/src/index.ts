@@ -237,8 +237,15 @@ try {
       const action = p[1] || "check";
       if (!["check", "download"].includes(action) || (v.channel && !["beta", "stable"].includes(String(v.channel)))) throw new DeckError("arguments", "Use update check|download with --channel beta|stable.", 400);
       const release = await checkMacUpdates({ ...(v.channel ? { channel: String(v.channel) as "beta" | "stable" } : {}) });
-      if (!release) result = { currentVersion: version, available: false, message: "No verified signed installer with bundled recording tools is available for this Mac yet. Try again later." };
-      else if (action === "check") result = { currentVersion: version, available: compareVersions(release.manifest.version, version) > 0, release: release.manifest };
+      if (!release) result = { currentVersion: version, available: false, message: `You are running Device Deck ${version}. No verified signed installer with bundled recording tools is available for this Mac yet. Try again later.` };
+      else if (action === "check") {
+        const latestVersion = release.manifest.version;
+        const available = compareVersions(latestVersion, version) > 0;
+        const message = available
+          ? `Device Deck ${latestVersion} is available (currently running ${version}).`
+          : `Device Deck ${version} is up to date (latest available: ${latestVersion}).`;
+        result = { currentVersion: version, latestVersion, available, message, release: release.manifest };
+      }
       else {
         if (compareVersions(release.manifest.version, version) < 0) throw new Error("The available package is older than this version. Automatic downgrade is not supported.");
         const file = await downloadMacUpdate(release, path.resolve(String(v.output || path.join(dataDirectory(), "updates"))));
