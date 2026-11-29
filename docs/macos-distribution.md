@@ -154,6 +154,14 @@ npm run proof:mac -- \
 
 Retain the native CI proof, signed-package proof and GitHub artifact receipt with the release evidence. Run the release integrity gate against the final commit before uploading the arm64 installer, checksum and metadata.
 
+On a signing Mac that stores the dedicated `device-deck.keychain-db` and `keychain-password` under `~/.config/device-deck-release/signing` (or `DEVICE_DECK_SIGNING_DIR`) and notarization API credentials in the environment or `~/.config/hope-release/publisher.env` (or `DEVICE_DECK_NOTARY_ENV`), run the entire verified CI-import, local signing, notarization, staged proof, and GitHub release verification flow with one command:
+
+```sh
+npm run release:mac:local -- --dispatch --publish --notes-file /path/to/release-notes.md
+```
+
+Omit `--publish` (or pass `--draft`) to verify locally before publishing, or pass `--run RUN_ID` to sign an already-completed unsigned `Mac distribution` run for `HEAD`. The script temporarily adds `device-deck.keychain-db` to the user keychain search list and always restores the original list and re-locks the keychain on exit.
+
 ## Updates and removal
 
 Use **Check for updates… → Download update** in the menu-bar app. The download is verified before installation. **Install and reopen** requests administrator authorization, stops the idle shared service, installs the package and restarts it. **Install when idle** waits for reservations and recordings from every account to finish. The service enters maintenance before stopping so another client cannot acquire a device during replacement.

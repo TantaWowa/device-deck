@@ -39,6 +39,7 @@
     "schema": "node --import tsx scripts/schema.ts",
     "package:local": "node scripts/package-local.mjs",
     "package:mac": "node scripts/package-mac.mjs",
+    "release:mac:local": "node scripts/distribution/local-release.mjs",
     "test:distribution": "node --test scripts/distribution/*.test.mjs",
     "proof:mac": "node scripts/proof-mac-package.mjs",
     "build:portal": "vite build apps/portal --base=/app/ --outDir ../../dist/app --emptyOutDir",
