@@ -4,7 +4,7 @@ The Mac distribution workflow builds the arm64 package on an Apple silicon runne
 
 The `0.9.0-beta.2` installers predate this workflow and remain unsigned. Version `0.9.0-beta.3` introduces the signed setup. Record the [clean-Mac acceptance checks](macos-distribution.md#clean-mac-acceptance) separately and state any outstanding beta acceptance work in the release notes. Publishing a release does not replace older assets or deploy the website.
 
-To keep private signing keys on a local Mac, run the native CI builds with publication disabled, then follow [local signing of verified CI packages](macos-distribution.md#build-in-ci-and-keep-signing-keys-on-this-mac). That route uses the same signature, notarization and package verification requirements without configuring GitHub signing secrets. The steps below describe signing and publishing directly in CI.
+To keep private signing keys on a local Mac, run the native CI builds with publication disabled, then follow [local signing of verified CI packages](macos-distribution.md#build-in-ci-and-keep-signing-keys-on-this-mac) — or run `npm run release:mac:local -- --dispatch --publish` from a clean checkout on the signing Mac. That route uses the same signature, notarization and package verification requirements without configuring GitHub signing secrets. The steps below describe signing and publishing directly in CI.
 
 ## Configure release signing
 
