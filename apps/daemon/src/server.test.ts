@@ -4272,3 +4272,11 @@ test("expired Android reservation group recovers from a wedged Deck-owned emulat
     assert.deepEqual(closed, [ownership]);
   } finally { await cleanup(); }
 });
+
+test("inventory snapshot includes the running Device Deck version", async () => {
+  const { deck, cleanup } = await setup();
+  try {
+    const snapshot = await deck.snapshot();
+    assert.match(snapshot.version || "", /^\d+\.\d+\.\d+/);
+  } finally { await cleanup(); }
+});

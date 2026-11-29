@@ -352,6 +352,7 @@ export type Artifact = {
   origin: "Web" | "CLI" | "Agent" | "API";
 };
 export type Snapshot = {
+  version?: string;
   inventoryObservation?: Observation;
   license: LicenseStatus;
   mode: "local";

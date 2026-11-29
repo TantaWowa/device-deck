@@ -582,7 +582,7 @@ function App() {
         </nav>
         <div className="live-sidebar-footer">
           <span className="live-dot" /> {activeDeck !== "local" ? `Running on ${activeDeck}` : tailscaleConnection ? "Connected through Tailscale" : "Running on this Mac"}
-          <p>{tailscaleConnection ? "Devices and captures run on the host Mac." : "One daemon. Every client."}</p>
+          <p>{data.version ? `Version ${data.version} · ` : ""}{tailscaleConnection ? "Devices and captures run on the host Mac." : "One daemon. Every client."}</p>
           <code>devdeck tui</code>
           <small>
             Visibility labels apply within this workspace.
@@ -596,7 +596,7 @@ function App() {
             <span className="live-dot" />{" "}
             {connectionError
               ? "Service unavailable"
-              : activeDeck !== "local" ? `Connected to ${activeDeck} through this Mac` : tailscaleConnection ? "Tailscale connected" : "Local service connected"}
+              : `${activeDeck !== "local" ? `Connected to ${activeDeck} through this Mac` : tailscaleConnection ? "Tailscale connected" : "Local service connected"}${data.version ? ` · v${data.version}` : ""}`}
           </span>
         </div>
         <AccountConnection />

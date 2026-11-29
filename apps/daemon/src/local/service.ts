@@ -711,6 +711,7 @@ export class DeckService {
       if (source?.kind === "native" && !d.online && d.observation?.observedAt !== null) source.status = "missing";
     }
     return {
+      version,
       mode: "local",
       inventoryObservation: this.healthCache.observation(configured.map((d) => d.id)),
       license: this.licensing.status(),
