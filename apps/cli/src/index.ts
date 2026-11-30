@@ -52,7 +52,8 @@ Usage: devdeck <command> [options]
   sharing status|users         Inspect the shared Mac service and local accounts
   sharing grant USER|revoke UID Allow or revoke a local Mac account
   --deck NAME                  Use a connected Deck through the local daemon
-  download ID --output FILE     Save a capture from the selected Deck on this Mac
+  download ID --output FILE [--overwrite]
+                               Save a capture from the selected Deck on this Mac
 
   init                         Create a local config file
   start | stop | status | logs  Run and inspect the daemon
@@ -162,7 +163,7 @@ const optionTypes: Record<string, { type: "string" | "boolean" }> =
       "token-file",
     ].map((k) => [k, { type: "string" }]),
   );
-for (const key of ["fleet", "json", "help", "clipboard", "yes", "mux", "browser", "version", "tailscale", "revoke", "stale-virtual"])
+for (const key of ["fleet", "json", "help", "clipboard", "yes", "mux", "browser", "version", "tailscale", "revoke", "stale-virtual", "overwrite"])
   optionTypes[key] = { type: "boolean" };
 try {
   const { values: v, positionals: p } = parseArgs({
@@ -221,7 +222,7 @@ try {
     }
     else if (command === "prepare-update" || command === "cancel-update") result = await serviceMaintenanceCommand(command);
     else if (command === "decks") result = await decksCommand(p[1] || "list", p[2], { address: v.address as string | undefined, tokenFile: v["token-file"] as string | undefined, output: v.output as string | undefined });
-    else if (command === "download") result = await downloadCapture(p[1], v.output as string | undefined);
+    else if (command === "download") result = await downloadCapture(p[1], v.output as string | undefined, { overwrite: Boolean(v.overwrite) });
     else if (command === "version") result = { version, mode: releaseMode, platform: process.platform, arch: process.arch };
     else if (command === "doctor") {
       let metadata: unknown;
