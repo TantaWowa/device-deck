@@ -58,7 +58,9 @@ devdeck release --deck ms --session "$SESSION_ID" --lease "$LEASE_TOKEN"
 
 Use the same `--deck` for every operation on a reservation. The screenshot and
 recording metadata contain paths on the host; `download` writes the file to this
-Mac and refuses to overwrite an existing file. Group credential files retain
+Mac and refuses to overwrite an existing file by default. Pass `--overwrite` to
+atomically replace an existing regular file; symlinks and directories are still
+rejected. Group credential files retain
 their Deck selection and refuse use against a different Deck. The environment
 variable `DEVICE_DECK_TARGET=ms` sets the default for CLI, TUI, MCP and the bundled
 JavaScript client. `--deck local` explicitly selects the local Mac.
