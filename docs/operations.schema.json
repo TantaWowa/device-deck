@@ -745,6 +745,9 @@
               "reservationAppCleanup": {
                 "type": "boolean"
               },
+              "keepUsbDevicesAwake": {
+                "type": "boolean"
+              },
               "fleetHealthChecks": {
                 "type": "boolean"
               },

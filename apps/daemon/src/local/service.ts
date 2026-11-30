@@ -14,7 +14,9 @@ import {
   deviceIdentity,
   atomicWrite,
 } from "../../../../packages/config/src";
-import { Adapters, isAndroidEmulator, usesAndroidLowRamProfile } from "../../../../packages/adapters/src";
+import { UsbKeepAwake } from "../../../../packages/adapters/src/usb-keep-awake";
+import { androidAdbPort } from "../../../../packages/adapters/src/android-state";
+import { Adapters, root, isAndroidEmulator, usesAndroidLowRamProfile } from "../../../../packages/adapters/src";
 import { supportsWake } from "../../../../packages/core/src/remote";
 import {
   run,
@@ -105,6 +107,7 @@ function dailyCleanupCycle(time: number) {
 const warmPoolLock = "Warm pool shutdown in progress";
 export class DeckService {
   readonly config: ConfigStore;
+  private readonly usbKeepAwake = new UsbKeepAwake(path.join(root, "build/native"), message => this.maintenanceDiagnostic(message));
   readonly adapters: Adapters;
   readonly capture: CaptureEngine;
   private entitlement: EntitlementService;
@@ -181,6 +184,16 @@ export class DeckService {
       helperIdentity: () => JSON.stringify(this.config.config.tools),
     });
   }
+  private syncUsbKeepAwake() {
+    const config = this.config.config;
+    if (!config.settings.keepUsbDevicesAwake || this.shuttingDown) {
+      this.usbKeepAwake.configure();
+      return;
+    }
+    const ports = new Set([androidAdbPort(), ...config.devices.flatMap(d => d.connection.type === "adb" ? [d.connection.port] : [])]);
+    this.usbKeepAwake.configure({ adb: this.adapters.tool("adb"), ports: [...ports].sort((a, b) => a - b) });
+  }
+
   private tracksApps(device: DeviceConfig) {
     return this.config.config.settings.reservationAppCleanup && supportsReservationApps(device);
   }
@@ -289,6 +302,7 @@ export class DeckService {
     await this.checkSimulatorPreferences().catch(() => {});
     await this.recover();
     this.syncDailyAppCleanup();
+    this.syncUsbKeepAwake();
     this.diagnostics.push(...(await this.adapters.diagnostics()));
     this.timer = setInterval(() => {
       void this.expire().catch((e) => this.diagnostics.push(String(e)));
@@ -618,7 +632,10 @@ export class DeckService {
   private invalidateInventory(deviceId?: string) {
     const current = this.config.config, previous = this.inventoryConfig;
     const configChanged = this.inventoryRevision !== this.config.revision;
-    if (configChanged) this.syncDailyAppCleanup();
+    if (configChanged) {
+      this.syncDailyAppCleanup();
+      this.syncUsbKeepAwake();
+    }
     const sameTools = previous && JSON.stringify(previous.tools) === JSON.stringify(current.tools);
     const sameSource = (id?: string | null) => !id || JSON.stringify(previous?.sources.find((s) => s.id === id)) === JSON.stringify(current.sources.find((s) => s.id === id));
     const preservedDevices = sameTools ? current.devices.filter((d) =>
@@ -3016,6 +3033,7 @@ export class DeckService {
     this.shuttingDown = true;
     clearInterval(this.timer);
     clearInterval(this.warmTimer);
+    await this.usbKeepAwake.close();
     await this.fleetHealthWork;
     await Promise.all(
       this.store

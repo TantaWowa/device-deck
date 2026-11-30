@@ -102,6 +102,7 @@ export const settingsSchema = z
     maxRecordingMinutes: z.number().int().min(1).max(120).default(15),
     previewIntervalMs: z.number().int().min(250).max(5000).default(750),
     reservationAppCleanup: z.boolean().optional(),
+    keepUsbDevicesAwake: z.boolean().optional(),
     fleetHealthChecks: z.boolean().optional(),
     dailySimulatorAppCleanup: z.boolean().optional(),
     defaultAndroidAvdMemoryProfile: z.enum(["stock", "low-ram"]).optional(),

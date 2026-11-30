@@ -28,6 +28,8 @@ From an unpacked source-build release, use `./devdeck` instead of `node build/de
 
 `start` runs the development daemon in the background. `npm run service` runs it in the foreground. Closing a browser, CLI or MCP connection leaves recordings running. Release, takeover, expiry, the recording duration limit or service shutdown finalize them. To build the full app with its encoder, use the [Mac package instructions](macos-distribution.md#build-an-unsigned-test-package).
 
+The local build compiles the Apple USB keep-awake helper using Cargo. On a Mac without Cargo it downloads a checksum-pinned Rust bootstrap into the ignored `work/apple-usb-build-tools/` directory. Installed Decks use the compiled helper.
+
 ## Dependencies
 
 New Mac packages bundle FFmpeg and ffprobe for live encoding, recording validation, screenshots and annotations. Source runs and older unsigned public betas need a separate encoder or the [source-built media bundle](macos-distribution.md#bundled-recording-tools). Source builds fetch and verify the pinned scrcpy 4.1 server; packages include it with its Apache-2.0 license. The native USB and clipboard helper is included too.

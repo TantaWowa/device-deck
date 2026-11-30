@@ -53,6 +53,12 @@ Device Deck includes its recording tools. Install only the additional tools need
 
 Allow Local Network access when macOS requests it. **Settings → Host diagnostics** shows missing tools; the host can set custom executable paths in Settings. See [device compatibility](compatibility.md) for supported controls and capture methods.
 
+## Keep USB phones and tablets awake
+
+In the local dashboard, open **Settings → Fleet maintenance**, select **Keep USB phones and tablets awake**, and choose **Save settings**. The setting is off by default and applies to this Mac. It works with several devices at once, including phones that have never been added to the Deck inventory.
+
+For an iPhone or iPad, trust the Mac, enable Developer Mode and use a compatible Xcode installation. The helper uses the wired CoreDevice tunnel available on iOS and iPadOS 17.4 or later. For Android, enable USB debugging and authorize the host's ADB connection. If the screen is already off, wake it once. Unplugging the device, clearing the checkbox or stopping the Deck service ends the keep-awake session. The device keeps its usual screen timeout.
+
 ## Allow another Mac account
 
 1. Sign in as the host and open menu-bar icon → **Mac setup…**.
