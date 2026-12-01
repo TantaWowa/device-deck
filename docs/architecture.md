@@ -16,6 +16,8 @@ Physical iOS app launch records its WDA session ID and exact device identity bef
 
 Maintenance locks are distinct from reservations. Maintenance on a reserved device returns a per-device failure. A restart temporarily establishes a maintenance lock before awaiting adapter I/O.
 
+The optional USB keep-awake monitor belongs to the host daemon. It discovers physical attachments directly, binds each hold to a USB transport ID and cancels it on disconnect, disable or shutdown. Apple uses a bundled helper over the paired wired CoreDevice connection. Android uses the bundled scrcpy server in control-only mode. Each hold is independent of inventory registration, reservations and live video.
+
 ## Capture ownership
 
 Each device has a command queue. Different devices can work concurrently. A logical device and its video source are separate records. USB sources use stable AVFoundation unique IDs; native screens belong to their own device. Ambiguous bindings are rejected.

@@ -1,14 +1,14 @@
 # Install Device Deck on your Mac
 
-Install **Device Deck 0.9.0-beta.12** on an Apple silicon Mac running macOS 14 or later. The installer is signed and Apple-notarized, with Node, FFmpeg, ffprobe and the dashboard included. Normal installation and setup need no Terminal commands or Homebrew. You do not need to restart or log out.
+Install **Device Deck 0.10.0** on an Apple silicon Mac running macOS 14 or later. The installer is signed and Apple-notarized, with Node, FFmpeg, ffprobe and the dashboard included. Normal installation and setup need no Terminal commands or Homebrew. You do not need to restart or log out.
 
-Device Deck is free and open source under MIT. You do not need a Device Deck account or license key. See the [beta.12 release notes](https://github.com/TantaWowa/device-deck/releases/tag/v0.9.0-beta.12) for validation results and remaining beta limitations.
+Device Deck is free and open source under MIT. You do not need a Device Deck account or license key. See the [0.10.0 release notes](https://github.com/TantaWowa/device-deck/releases/tag/v0.10.0) for validation results and known limitations.
 
 Want help from Codex or Claude? [Set up with an agent](agent-setup.md) gives you copyable prompts for this installation and for adding capture cards, devices and simulators.
 
 ## Install the Mac application
 
-1. Download the [Apple silicon installer](https://github.com/TantaWowa/device-deck/releases/download/v0.9.0-beta.12/device-deck-0.9.0-beta.12-macos-arm64.pkg).
+1. Download the [Apple silicon installer](https://github.com/TantaWowa/device-deck/releases/download/v0.10.0/device-deck-0.10.0-macos-arm64.pkg).
 2. Open the downloaded `.pkg`, choose **Continue**, then follow the macOS installer through **Install** and administrator approval.
 3. When installation finishes, open **Device Deck** from **Applications**.
 
@@ -52,6 +52,12 @@ Device Deck includes its recording tools. Install only the additional tools need
 | Physical Apple TV | Configure pyatv in the host account and pair the TV. |
 
 Allow Local Network access when macOS requests it. **Settings → Host diagnostics** shows missing tools; the host can set custom executable paths in Settings. See [device compatibility](compatibility.md) for supported controls and capture methods.
+
+## Keep USB phones and tablets awake
+
+In the local dashboard, open **Settings → Fleet maintenance**, select **Keep USB phones and tablets awake**, and choose **Save settings**. The setting is off by default and applies to this Mac. It works with several devices at once, including phones that have never been added to the Deck inventory.
+
+For an iPhone or iPad, trust the Mac, enable Developer Mode and use a compatible Xcode installation. The helper uses the wired CoreDevice tunnel available on iOS and iPadOS 17.4 or later. For Android, enable USB debugging and authorize the host's ADB connection. If the screen is already off, wake it once. Unplugging the device, clearing the checkbox or stopping the Deck service ends the keep-awake session. The device keeps its usual screen timeout.
 
 ## Allow another Mac account
 

@@ -2,6 +2,7 @@ import { build as bundle } from "esbuild";
 import { build as vite } from "vite";
 import { mkdir, rename, readFile, writeFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { buildAppleUsbAwake } from "./build-apple-usb-awake.mjs";
 import { prepareScrcpy } from "./prepare-scrcpy.mjs";
 if (process.platform !== "darwin" || process.arch !== "arm64") throw new Error("Device Deck requires Apple silicon and native arm64 Node.");
 const mode = "free";
@@ -9,7 +10,7 @@ const { version } = JSON.parse(await readFile("package.json", "utf8"));
 // Remove stale success metadata before starting any part of the build.
 await rm("build/build-metadata.json", { force: true });
 await mkdir("build/native", { recursive: true });
-await prepareScrcpy();
+await Promise.all([prepareScrcpy(), buildAppleUsbAwake()]);
 execFileSync(
   "swiftc",
   [

@@ -5,6 +5,7 @@ import { createConnection, type Socket } from "node:net";
 import type { DeviceConfig } from "../../core/src/local/types";
 import { DeckError } from "../../core/src/local/types";
 import { videoProfiles, type VideoProfile, type GestureCapability, type GestureInput, type H264Frame, type InteractiveSource, type PointerInput } from "../../core/src/live";
+import { androidFeatures } from "./android-state";
 import { run, start, stop, type ProcessHandle } from "./process";
 import { SCRCPY_SHA256, SCRCPY_VERSION, ScrcpyGopBuffer, ScrcpyTouch, ScrcpyVideoParser, validatePoint } from "./scrcpy-protocol";
 
@@ -40,7 +41,7 @@ export async function freezeAdbTransport(device: DeviceConfig, adb: string, exec
   return { args, port: c.port, serial: c.serial };
 }
 
-async function connectVideo(port: number, process: ProcessHandle): Promise<Socket> {
+async function connectFirstSocket(port: number, process: ProcessHandle): Promise<Socket> {
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline && !process.exited()) {
     const socket = await new Promise<Socket | undefined>((resolve) => {
@@ -86,13 +87,14 @@ function connectControl(port: number): Promise<Socket> {
 }
 
 export async function removeScrcpyForward(
-  adb: string, transport: { args: string[]; port: number; serial: string },
+  adb: string, transport: { args: string[]; port: number; serial: string; host?: string },
   port: number, socketName: string, execute = run,
 ) {
   // Listing is server-wide, but ADB still requires a device selector for
   // killforward when multiple devices are connected. Keep our frozen -t ID.
   const ownsForward = async () => {
-    const list = (await execute(adb, ["-P", String(transport.port), "forward", "--list"], 3000)).stdout.toString();
+    const server = [...(transport.host ? ["-H", transport.host] : []), "-P", String(transport.port)];
+    const list = (await execute(adb, [...server, "forward", "--list"], 3000)).stdout.toString();
     return list.split("\n").some((line) => {
       const [serial, local, remote] = line.trim().split(/\s+/);
       return serial === transport.serial && local === `tcp:${port}` && remote === `localabstract:${socketName}`;
@@ -125,12 +127,63 @@ export async function adbTouchscreen(adb: string, args: string[], execute = run)
   } catch { return false; }
 }
 
-export async function startScrcpy(device: DeviceConfig, adb: string, serverFile: string, control: boolean, profile: VideoProfile = "balanced"): Promise<InteractiveSource> {
+async function verifyScrcpyServer(serverFile: string) {
   let server: Buffer;
   try { server = await readFile(serverFile); }
   catch { throw new DeckError("missing-helper", `The pinned scrcpy ${SCRCPY_VERSION} server is missing. Rebuild Device Deck with npm run build:local or reinstall the application.`, 503); }
   if (createHash("sha256").update(server).digest("hex") !== SCRCPY_SHA256)
     throw new DeckError("helper-mismatch", "The bundled Android video server failed its checksum. Rebuild or reinstall Device Deck.", 503);
+}
+
+// The bundled server can signal user activity using just its control channel.
+export async function keepAndroidUsbAwake(
+  adb: string, transport: { args: string[]; port: number; serial: string; host: string }, serverFile: string, signal: AbortSignal,
+) {
+  const { args } = transport;
+  const execute = (command: string[]) => run(adb, [...args, ...command], 8000, { signal });
+  const features = await execute(["shell", "pm", "list", "features"]);
+  const device = androidFeatures(features.stdout.toString());
+  if (!device.touchscreen || device.inputMode !== "touch") return;
+  await verifyScrcpyServer(serverFile);
+  const scid = (randomBytes(4).readUInt32BE(0) & 0x7fffffff).toString(16).padStart(8, "0");
+  const socketName = `scrcpy_${scid}`;
+  const remoteFile = `/data/local/tmp/deck-awake-${scid}.jar`;
+  let forward = 0, server: ProcessHandle | undefined, socket: Socket | undefined;
+  const disconnect = () => { socket?.destroy(); server?.child.kill("SIGINT"); };
+  signal.addEventListener("abort", disconnect, { once: true });
+  try {
+    await execute(["push", serverFile, remoteFile]);
+    // Once allocated, read back the port even if the caller cancels during allocation.
+    forward = Number((await run(adb, [...args, "forward", "tcp:0", `localabstract:${socketName}`], 5000)).stdout.toString().trim());
+    if (!Number.isInteger(forward) || forward < 1 || forward > 65535) throw new Error("ADB did not allocate a keep-awake port.");
+    signal.throwIfAborted();
+    server = start(adb, [...args, "shell", `CLASSPATH=${remoteFile}`, "exec", "app_process", "/",
+      "com.genymobile.scrcpy.Server", SCRCPY_VERSION, `scid=${scid}`, "tunnel_forward=true", "video=false",
+      "audio=false", "control=true", "keep_active=true", "clipboard_autosync=false", "power_on=false", "send_device_meta=false"]);
+    socket = await connectFirstSocket(forward, server);
+    signal.throwIfAborted();
+    const disconnected = new Promise<void>(resolve => socket!.once("close", () => resolve()));
+    socket.on("error", () => socket?.destroy());
+    socket.resume();
+    // The connected socket survives removal. A daemon crash cannot leave a permanent ADB listener.
+    await removeScrcpyForward(adb, transport, forward, socketName);
+    forward = 0;
+    await Promise.race([disconnected, server.completed]);
+    if (!signal.aborted) throw new Error(server.log() || "Android USB keep-awake disconnected.");
+  } finally {
+    signal.removeEventListener("abort", disconnect);
+    socket?.destroy();
+    if (server) await stop(server);
+    try {
+      if (forward) await removeScrcpyForward(adb, transport, forward, socketName);
+    } finally {
+      await run(adb, [...args, "shell", "rm", "-f", remoteFile], 3000).catch(() => {});
+    }
+  }
+}
+
+export async function startScrcpy(device: DeviceConfig, adb: string, serverFile: string, control: boolean, profile: VideoProfile = "balanced"): Promise<InteractiveSource> {
+  await verifyScrcpyServer(serverFile);
   const transport = await freezeAdbTransport(device, adb);
   await checkAndroidVideoSdk(adb, transport.args);
   const touchEnabled = control && await adbTouchscreen(adb, transport.args);
@@ -228,7 +281,7 @@ export async function startScrcpy(device: DeviceConfig, adb: string, serverFile:
     if (!Number.isInteger(forward) || forward < 1 || forward > 65535) throw new Error("ADB did not allocate a video forwarding port.");
     process = start(adb, [...transport.args, "shell", `CLASSPATH=${remoteFile}`, "exec", "app_process", "/", "com.genymobile.scrcpy.Server", SCRCPY_VERSION,
       `scid=${scid}`, "log_level=warn", "tunnel_forward=true", "audio=false", `control=${touchEnabled}`, "video_codec=h264", `video_bit_rate=${quality.bitrate}`, `max_size=${quality.width}`, `max_fps=${quality.fps}`, `video_codec_options=profile=1,level=512,frame-rate=${quality.fps},i-frame-interval=1`, "send_device_meta=false", "clipboard_autosync=false", "power_on=false"]);
-    video = await connectVideo(forward, process);
+    video = await connectFirstSocket(forward, process);
     if (touchEnabled) { input = await connectControl(forward); input.resume(); }
     const source: InteractiveSource = {
       get width() { return width; }, get height() { return height; }, fps: quality.fps,

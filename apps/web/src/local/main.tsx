@@ -1961,6 +1961,12 @@ function SettingsView({
             </label>
             <h2>Fleet maintenance</h2>
             <label>
+              <input type="checkbox" checked={config.settings.keepUsbDevicesAwake ?? false}
+                onChange={(e) => update("keepUsbDevicesAwake", e.target.checked)} />
+              Keep USB phones and tablets awake
+              <small>Applies to iPhones and iPads in Developer Mode and Android devices with USB debugging authorized on this Mac. Unplug to resume the usual screen timeout.</small>
+            </label>
+            <label>
               <input type="checkbox" checked={config.settings.fleetHealthChecks ?? false}
                 onChange={(e) => update("fleetHealthChecks", e.target.checked)} />
               Check device health every minute

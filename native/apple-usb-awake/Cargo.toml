@@ -1,0 +1,10 @@
+[package]
+name = "deck-apple-usb-awake"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+idevice = { version = "=0.1.68", default-features = false, features = ["ring", "usbmuxd", "display_stream", "core_device_proxy", "tunnel_tcp_stack", "rsd"] }
+tokio = { version = "1", features = ["rt", "macros", "process", "time"] }
