@@ -20,6 +20,7 @@ import { MachineAuthority } from '../apps/daemon/src/network';
 import { Adapters } from '../packages/adapters/src';
 import type { Config, Device, DeviceConfig, Input, SourceConfig } from '../packages/core/src/local/types';
 import { LocalDevelopmentLicense } from './local-license';
+import { version } from '../packages/core/src/version';
 
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
 const projectId = 'demo-device-deck-portal';
@@ -87,7 +88,7 @@ try {
     } }],
   });
   await vite.listen();
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome', headless: true });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
@@ -123,11 +124,13 @@ try {
   await addMachine(0, 'Studio Mac');
   await addMachine(1, 'Office Mac');
   await expect(page.getByText('Reachable from this browser', { exact: true })).toHaveCount(2);
+  await expect(page.locator('.machine-card .machine-version')).toHaveText([`Device Deck ${version}`, `Device Deck ${version}`]);
   await page.screenshot({ path: 'outputs/portal-qa/phone-machines.png', fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: 'outputs/portal-qa/desktop-machines.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.machine-card').filter({ has: page.getByRole('heading', { name: 'Studio Mac', exact: true }) }).getByRole('button', { name: 'Feeds & controls' }).click();
+  await expect(page.locator('.workspace-heading .machine-version')).toHaveText(`Device Deck ${version}`);
   await expect(page.getByAltText('Live preview of HDMI feed')).toBeVisible();
   await page.getByRole('button', { name: 'Remote', exact: true }).click();
   const remote = page.getByRole('dialog', { name: 'Remote for Living room TV' });

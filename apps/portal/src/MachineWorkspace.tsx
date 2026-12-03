@@ -345,8 +345,19 @@ export function MachineWorkspace({ machine, cloud, owner, leases, navigation, on
     setSelectedFeeds((ids) => [...new Set([...(ids ?? snapshot.sources.filter((s) => s.status === "connected").map((s) => s.id)), source.id])]);
     setRevealingDevice(undefined); setNotice(`${target.name} is ready in Feeds.`);
   }, [revealingDevice, snapshot]);
+  const version = snapshot && (snapshot.version || transport.verifiedVersion);
   return <div className="machine-workspace">
-    <div className="workspace-heading"><button className="secondary back-button" onClick={onBack}><ArrowLeft size={17} />Machines</button><div><h1>{machine.name}</h1><a href={`${machine.endpoint}/`} target="_blank" rel="noreferrer">{machine.endpoint}<ExternalLink size={13} /></a></div><button className="secondary" aria-label="Refresh machine" onClick={() => void refresh()} disabled={refreshing || standalone}><RefreshCw size={17} className={refreshing ? "spin" : ""} /><span>Refresh</span></button></div>
+    <div className="workspace-heading">
+      <button className="secondary back-button" onClick={onBack}><ArrowLeft size={17} />Machines</button>
+      <div>
+        <h1>{machine.name}</h1>
+        {version && <p className="machine-version">Device Deck {version}</p>}
+        <a href={`${machine.endpoint}/`} target="_blank" rel="noreferrer">{machine.endpoint}<ExternalLink size={13} /></a>
+      </div>
+      <button className="secondary" aria-label="Refresh machine" onClick={() => void refresh()} disabled={refreshing || standalone}>
+        <RefreshCw size={17} className={refreshing ? "spin" : ""} /><span>Refresh</span>
+      </button>
+    </div>
     {standalone ? <div className="empty-panel"><ExternalLink size={38} /><h2>Open this machine directly</h2><p>This address uses HTTP. Phone browsers and secure pages need trusted HTTPS for embedded feeds and controls.</p><a className="primary" href={`${machine.endpoint}/`} target="_blank" rel="noreferrer">Open standalone <ExternalLink size={16} /></a><p className="field-note">Update its address to trusted HTTPS in Machine settings to use it inside Device Deck.</p></div> : <>
       <div className="workspace-status"><span className={`status-dot ${error ? "warn" : snapshot ? "good" : ""}`} />{error ? "Connection interrupted" : snapshot ? "Connected directly from this browser" : "Connecting to machine…"}{updatedAt && <span>Last checked {time(updatedAt)}</span>}</div>
       {snapshot?.inventoryObservation?.stale && <p className="notice" role="status">{snapshot.inventoryObservation.observedAt === null ? "Checking device availability…" : `Device status last checked ${time(snapshot.inventoryObservation.observedAt)}.`} {snapshot.inventoryObservation.error || (snapshot.inventoryObservation.refreshing ? "Refreshing…" : "Status refreshes while this page is visible.")}</p>}

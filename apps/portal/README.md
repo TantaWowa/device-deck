@@ -1,6 +1,6 @@
 # Device Deck portal
 
-The React/Vite portal lives at `/app/`. It signs users in through Firebase Authentication and stores machine metadata through the same-origin `/api/v1` cloud registry. The browser connects directly to paired machines for health, feeds, controls and captures. Firebase ID tokens go only to the account API; short-lived machine grants and session leases remain in memory.
+The React/Vite portal lives at `/app/`. It signs users in through Firebase Authentication and stores machine metadata through the same-origin `/api/v1` cloud registry. The browser connects directly to paired machines for health, feeds, controls and captures. The machine card and workspace heading show the Device Deck version that Mac reports. Firebase ID tokens go only to the account API; short-lived machine grants and session leases remain in memory.
 
 ## Local development
 
