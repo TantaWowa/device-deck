@@ -1,8 +1,9 @@
 // Test-only portal shell. The QA proxy provides a synthetic identity/grant and
 // forwards media signaling to the isolated qa-live-server daemon, never a cloud account.
-import React from "react";
+import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { MachineWorkspace } from "../../apps/portal/src/MachineWorkspace";
+import type { PortalMachineView } from "../../packages/core/src/browser-navigation";
+import { MachineWorkspace, type LeaseMemory } from "../../apps/portal/src/MachineWorkspace";
 import "../../apps/portal/src/style.css";
 import "../../apps/portal/src/remote.css";
 
@@ -15,15 +16,22 @@ const machine = {
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 };
-createRoot(document.getElementById("root")!).render(
-  <MachineWorkspace
+const leases: LeaseMemory = new Map();
+const cloud = async <T,>() => ({
+  token: "fixture-grant",
+  expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+}) as T;
+
+function PortalFixture() {
+  const [navigation, setNavigation] = useState<{ view: PortalMachineView; captureId: string | null }>({ view: "feeds", captureId: null });
+  return <MachineWorkspace
     machine={machine}
-    cloud={async <T,>() => ({
-      token: "fixture-grant",
-      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    }) as T}
+    cloud={cloud}
     owner="Live video QA"
-    leases={new Map()}
+    leases={leases}
+    navigation={navigation}
+    onNavigate={setNavigation}
     onBack={() => {}}
-  />,
-);
+  />;
+}
+createRoot(document.getElementById("root")!).render(<PortalFixture />);

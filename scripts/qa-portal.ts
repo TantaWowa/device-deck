@@ -1,7 +1,7 @@
 // Run with Firebase Auth emulator on 127.0.0.1:9099. No real hardware or cloud
 // account is touched: only this script imports test adapters and an in-memory registry.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +18,7 @@ import { DeckService } from '../apps/daemon/src/local/service';
 import { createService } from '../apps/daemon/src/server';
 import { MachineAuthority } from '../apps/daemon/src/network';
 import { Adapters } from '../packages/adapters/src';
+import { CaptureEngine } from '../packages/capture/src';
 import type { Config, Device, DeviceConfig, Input, SourceConfig } from '../packages/core/src/local/types';
 import { LocalDevelopmentLicense } from './local-license';
 import { version } from '../packages/core/src/version';
@@ -41,6 +42,8 @@ const errors: string[] = [];
 try {
   await fetch('http://127.0.0.1:9099/', { signal: AbortSignal.timeout(2000) });
   await new Promise<void>(resolve => cloud.listen(8085, '127.0.0.1', resolve));
+  const camera = path.join(temporary, 'synthetic-camera');
+  await writeFile(camera, '#!/bin/sh\nexec ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=640x360:rate=15 -c:v mjpeg -q:v 3 -f mjpeg pipe:1\n', { mode: 0o700 });
   for (let machine = 0; machine < 2; machine++) {
     let config: Config;
     class FixtureAdapters extends Adapters {
@@ -55,15 +58,10 @@ try {
         commands.push({ machine, key: input.key, text: input.text });
       }
     }
-    class FixtureDeck extends DeckService {
-      override async preview() { return this.previewSource(); }
-      override async previewSource() {
-        return Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-      }
-    }
     const directory = path.join(temporary, String(machine));
     await mkdir(directory);
-    const deck = new FixtureDeck(directory, undefined, new FixtureAdapters(() => config), undefined, new LocalDevelopmentLicense());
+    const adapters = new FixtureAdapters(() => config);
+    const deck = new DeckService(directory, undefined, adapters, new CaptureEngine(adapters, camera), new LocalDevelopmentLicense());
     await deck.init();
     decks.push(deck);
     config = structuredClone(deck.config.config);
@@ -129,13 +127,22 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: 'outputs/portal-qa/desktop-machines.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('.machine-card').filter({ has: page.getByRole('heading', { name: 'Studio Mac', exact: true }) }).getByRole('button', { name: 'Feeds & controls' }).click();
-  await expect(page.locator('.workspace-heading .machine-version')).toHaveText(`Device Deck ${version}`);
-  await expect(page.getByAltText('Live preview of HDMI feed')).toBeVisible();
-  await page.getByRole('button', { name: 'Remote', exact: true }).click();
-  const remote = page.getByRole('dialog', { name: 'Remote for Living room TV' });
-  await expect(remote).toBeVisible();
-  await expect(remote.getByAltText('Live preview of Living room TV')).toBeVisible();
+  const feed = page.locator('[data-feed-source="screen"]');
+  const remote = page.getByRole('region', { name: 'Remote for Living room TV', exact: true });
+  const video = feed.locator('video[aria-label="Live video of HDMI feed"]');
+  const decodedFrames = () => video.evaluate(element => (element as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames);
+  async function openRemote(name: string) {
+    const card = page.locator('.machine-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await card.getByRole('button', { name: 'Feeds & controls' }).click();
+    await expect(page.locator('.workspace-heading .machine-version')).toHaveText(`Device Deck ${version}`);
+    await expect(video).toBeVisible({ timeout: 20_000 });
+    await expect.poll(decodedFrames, { timeout: 30_000 }).toBeGreaterThan(0);
+    const frames = await decodedFrames();
+    await feed.getByRole('button', { name: 'Remote', exact: true }).click();
+    await expect(remote).toBeVisible();
+    await expect.poll(decodedFrames, { timeout: 15_000 }).toBeGreaterThan(frames);
+  }
+  await openRemote('Studio Mac');
   await page.screenshot({ path: 'outputs/portal-qa/phone-remote.png', fullPage: true });
   const tooSmall = await remote.locator('[data-remote-key]').evaluateAll(buttons => buttons.filter(button => {
     const rect = button.getBoundingClientRect(); return rect.width < 44 || rect.height < 44;
@@ -144,15 +151,14 @@ try {
   await remote.locator('[data-remote-key="Home"]').click();
   await expect.poll(() => commands.length).toBe(1);
   assert.equal(commands[0].machine, 0);
-  await page.getByRole('button', { name: 'Close remote', exact: true }).last().click();
+  await remote.getByRole('button', { name: 'Close remote', exact: true }).click();
   await page.getByRole('button', { name: 'Machines', exact: true }).click();
-  await page.locator('.machine-card').filter({ has: page.getByRole('heading', { name: 'Office Mac', exact: true }) }).getByRole('button', { name: 'Feeds & controls' }).click();
-  await page.getByRole('button', { name: 'Remote', exact: true }).click();
-  await page.locator('[data-remote-key="Home"]').click();
+  await openRemote('Office Mac');
+  await remote.locator('[data-remote-key="Home"]').click();
   await expect.poll(() => commands.length).toBe(2);
   assert.equal(commands[1].machine, 1, 'A same-named device on another machine must use its own reservation.');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-  await page.getByRole('button', { name: 'Close remote', exact: true }).last().click();
+  await remote.getByRole('button', { name: 'Close remote', exact: true }).click();
   await page.getByRole('button', { name: 'Machines', exact: true }).click();
   await page.getByRole('button', { name: 'Options for Office Mac' }).click();
   await page.getByRole('button', { name: 'Edit machine', exact: true }).click();

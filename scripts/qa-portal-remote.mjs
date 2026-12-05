@@ -60,7 +60,7 @@ const server = createServer(async (request, response) => {
   } catch (error) { response.writeHead(500); response.end(String(error)); }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chrome", headless: true });
 const results = [];
 try {
   for (const width of [1440, 390, 360]) {
@@ -89,7 +89,7 @@ try {
     assert.equal(operations.filter((entry) => entry.operation === "remote.input").length, inputsBeforeMenu, "Popup buttons keep native keyboard behavior.");
     const box = await remote.boundingBox();
     assert.ok(box && box.width <= (width < 640 ? width : 320));
-    assert.ok(box.height < (width < 640 ? 650 : 360));
+    assert.equal(box.height, 460, "A new remote opens at its default height.");
     await expect.poll(() => feed.locator("video").evaluate((video) => video.getVideoPlaybackQuality().totalVideoFrames), { timeout: 10_000 }).toBeGreaterThan(before + 5);
     if (width < 640) {
       const small = await remote.locator("[data-remote-key]").evaluateAll((buttons) => buttons.filter((button) => {
@@ -119,7 +119,7 @@ try {
     await expect(remote).toHaveCount(0); await expect(trigger).toBeFocused();
     await trigger.click(); await expect(remote).toBeVisible();
     await remote.locator('[data-remote-key="Home"]').focus();
-    await expect(remote.getByRole("button", { name: /Keyboard locked/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(remote.getByRole("button", { name: "Keyboard active · Esc to release", exact: true })).toHaveAttribute("aria-pressed", "true");
     const keyboardButton = remote.locator(".keyboard-toggle");
     await keyboardButton.focus(); await page.keyboard.press("Enter");
     await expect(keyboardButton).toHaveAttribute("aria-pressed", "false");
@@ -131,7 +131,7 @@ try {
     const inputCount = operations.filter((entry) => entry.operation === "remote.input").length;
     await page.keyboard.press("Escape");
     await expect(remote).toBeVisible();
-    await expect(remote.getByRole("button", { name: /Keyboard unlocked/ })).toHaveAttribute("aria-pressed", "false");
+    await expect(remote.getByRole("button", { name: "Use keyboard", exact: true })).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.press("Escape"); await expect(remote).toHaveCount(0);
     assert.equal(operations.filter((entry) => entry.operation === "remote.input").length, inputCount);
     await trigger.click();
