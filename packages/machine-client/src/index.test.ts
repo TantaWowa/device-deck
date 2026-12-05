@@ -22,7 +22,9 @@ test('checks pinned machine before requesting credentials and never follows redi
       return Response.json(calls.length === 1 ? identity : { ok: true });
     },
   });
+  assert.equal(client.verifiedVersion, undefined);
   assert.deepEqual(await client.operation('inventory', {}), { ok: true });
+  assert.equal(client.verifiedVersion, identity.version);
   assert.equal(grants, 1);
   assert.equal(new Headers(calls[0].init?.headers).has('Authorization'), false);
   assert.equal(new Headers(calls[1].init?.headers).get('Authorization'), 'Bearer machine-only');
@@ -38,6 +40,7 @@ test('wrong machine identity receives no credential or control request', async (
   });
   await assert.rejects(client.operation('inventory'), /different machine/);
   assert.equal(calls, 1);
+  assert.equal(client.verifiedVersion, undefined);
 });
 test('refreshes access with fifteen seconds remaining before a stream heartbeat can expire', async (t) => {
   let now = Date.now(), grants = 0;

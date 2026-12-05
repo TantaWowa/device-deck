@@ -1,14 +1,14 @@
 # Install Device Deck on your Mac
 
-Install **Device Deck 0.10.0** on an Apple silicon Mac running macOS 14 or later. The installer is signed and Apple-notarized, with Node, FFmpeg, ffprobe and the dashboard included. Normal installation and setup need no Terminal commands or Homebrew. You do not need to restart or log out.
+Install **Device Deck 0.10.1** on an Apple silicon Mac running macOS 14 or later. The installer is signed and Apple-notarized, with Node, FFmpeg, ffprobe and the dashboard included. Normal installation and setup need no Terminal commands or Homebrew. You do not need to restart or log out.
 
-Device Deck is free and open source under MIT. You do not need a Device Deck account or license key. See the [0.10.0 release notes](https://github.com/TantaWowa/device-deck/releases/tag/v0.10.0) for validation results and known limitations.
+Device Deck is free and open source under MIT. You do not need a Device Deck account or license key. See the [0.10.1 release notes](https://github.com/TantaWowa/device-deck/releases/tag/v0.10.1) for validation results and known limitations.
 
 Want help from Codex or Claude? [Set up with an agent](agent-setup.md) gives you copyable prompts for this installation and for adding capture cards, devices and simulators.
 
 ## Install the Mac application
 
-1. Download the [Apple silicon installer](https://github.com/TantaWowa/device-deck/releases/download/v0.10.0/device-deck-0.10.0-macos-arm64.pkg).
+1. Download the [Apple silicon installer](https://github.com/TantaWowa/device-deck/releases/download/v0.10.1/device-deck-0.10.1-macos-arm64.pkg).
 2. Open the downloaded `.pkg`, choose **Continue**, then follow the macOS installer through **Install** and administrator approval.
 3. When installation finishes, open **Device Deck** from **Applications**.
 

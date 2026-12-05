@@ -3,6 +3,7 @@ import { machinesResponseSchema, type MachineRecord } from "../../../packages/co
 export type Observation = {
   state: "checking" | "reachable" | "unreachable" | "standalone";
   checkedAt?: string;
+  version?: string;
   detail?: string;
 };
 export type MachineCache = { machines: MachineRecord[]; savedAt: string };

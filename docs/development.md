@@ -16,6 +16,8 @@ node build/devdeck.mjs start
 node build/devdeck.mjs ui
 ```
 
+If a development LaunchAgent runs alongside the installed shared service, give it its own Node executable, daemon and media tools. Point its `ProgramArguments` and `PATH` at the development build. A background agent using Node inside `/Applications/Device Deck.app` will keep the Mac installer from replacing that app, even when the shared Deck is idle.
+
 From an unpacked source-build release, use `./devdeck` instead of `node build/devdeck.mjs`. Keep that folder at a stable location before installing its per-user development login service. These commands do not configure or remove the installed shared boot service:
 
 ```sh

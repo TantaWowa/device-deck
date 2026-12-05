@@ -168,9 +168,17 @@
   color: #314663;
   font-size: 11px;
 }
-@media (pointer: coarse) {
-  .floating-remote .remote-ring { width: 150px; height: 150px; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
-  .floating-remote .remote-ring button { min-height: 44px; }
+@media (pointer: coarse), (max-width: 640px) {
+  .floating-remote .remote-ring {
+    width: 162px;
+    height: 162px;
+    grid-template-columns: repeat(3, 48px);
+    grid-template-rows: repeat(3, 48px);
+  }
+  .floating-remote .remote-handset button {
+    min-width: 48px;
+    min-height: 48px;
+  }
   .floating-remote-bar button { min-width: 36px; min-height: 44px; }
 }
 .floating-remote .keyboard-toggle.primary {
