@@ -59,6 +59,7 @@ function fixture(initial: Entry[] = []) {
     onUninstall: undefined as (() => void) | undefined,
     onPackageList: undefined as (() => void) | undefined,
     onKill: undefined as (() => void) | undefined,
+    networkShell: undefined as ((entry: Entry, command: string) => string) | undefined,
   };
   const calls: { command: string; args: string[] }[] = [],
     launches: { binary: string; args: string[]; port: number }[] = [],
@@ -146,6 +147,8 @@ function fixture(initial: Entry[] = []) {
           output = "Success\n";
         }
         state.onUninstall?.();
+      } else if (args[4] === "shell" && state.networkShell) {
+        output = state.networkShell(entry, args.slice(5).filter(arg => arg !== "1>&2").join(" "));
       } else throw new Error(`Unexpected command ${args.join(" ")}`);
     }
     return { stdout: Buffer.from(output), stderr: "" };
@@ -189,6 +192,109 @@ function fixture(initial: Entry[] = []) {
   );
   return { emulator, state, calls, launches, signals, config, execute };
 }
+
+const loopback = "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n";
+const ethernet = "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 10.0.2.15/24 scope global eth0\n";
+const wifi = "3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 10.0.2.16/24 scope global wlan0\n";
+
+function networkFixture(tv = false) {
+  const name = tv ? "TV_API_35" : "Pixel_35";
+  const target = deviceSchema.parse({ ...device, inputMode: tv ? "remote" : "touch",
+    connection: { type: "adb", avdName: name, serial: "emulator-5556", port: 5038 } });
+  const f = fixture([{ serial: "emulator-5556", transportId: "42", state: "device", name, booted: true }]);
+  const radios = { airplane: false, wifi: true, data: true, chain3: false };
+  const network = { addresses: () => loopback + ethernet + (tv ? "" : wifi), reads: 0 };
+  f.state.networkShell = (_entry, command) => {
+    switch (command) {
+      case "cmd connectivity airplane-mode disable": radios.airplane = false; break;
+      case "svc wifi enable": radios.wifi = true; break;
+      case "svc data enable":
+        if (tv) throw new Error("Can't find service: phone");
+        radios.data = true; break;
+      case "cmd connectivity set-chain3-enabled false":
+        if (tv) throw new Error("Unknown command: set-chain3-enabled");
+        radios.chain3 = false; break;
+      case "ip -4 addr show":
+        network.reads++;
+        return network.addresses();
+      default: throw new Error(`Unexpected network command: ${command}`);
+    }
+    return "";
+  };
+  return { ...f, target, radios, network };
+}
+
+for (const tv of [false, true]) {
+  test(`warm Android ${tv ? "TV Ethernet" : "phone Wi-Fi and cellular"} is reusable with guest IPv4 and no WAN validation`, async () => {
+    const f = networkFixture(tv);
+    assert.equal(await f.emulator.recoverLeaseNetwork(f.target), undefined);
+    assert.equal(f.network.reads, 1);
+    assert.equal(f.state.sleeps, 0);
+    assert.equal(f.launches.length, 0);
+    assert.ok(!f.calls.some(c => c.args.includes("kill")));
+    const shell = f.calls.filter(c => c.args.includes("shell"));
+    assert.ok(shell.every(c => c.args.slice(0, 4).join(" ") === "-P 5038 -t 42"));
+    assert.equal(shell.some(c => c.args.includes("data")), !tv);
+  });
+}
+
+test("lease recovery restores airplane mode, Wi-Fi, cellular data and chain3 before waiting for DHCP", async () => {
+  const f = networkFixture();
+  Object.assign(f.radios, { airplane: true, wifi: false, data: false, chain3: true });
+  f.network.addresses = () => {
+    assert.deepEqual(f.radios, { airplane: false, wifi: true, data: true, chain3: false });
+    return f.network.reads === 1 ? loopback : loopback + wifi;
+  };
+  assert.equal(await f.emulator.recoverLeaseNetwork(f.target), undefined);
+  assert.equal(f.state.sleeps, 1);
+  assert.equal(f.launches.length, 0);
+  assert.ok(!f.calls.some(c => c.args.includes("kill")));
+});
+
+test("only a sustained lack of UP non-loopback IPv4 qualifies the exact transport for a cold boot", async () => {
+  const f = networkFixture();
+  f.network.addresses = () => loopback + ethernet.replace("UP,LOWER_UP", "NO-CARRIER").replace("state UP", "state DOWN") +
+    wifi.replace("inet 10.0.2.16/24", "inet6 fe80::1/64");
+  const unhealthy = await f.emulator.recoverLeaseNetwork(f.target);
+  assert.ok(unhealthy);
+  assert.ok(f.state.sleeps > 0 && f.state.sleeps < 10);
+  await unhealthy.stop();
+  const fresh = await f.emulator.control(f.target, "launch", async () => {}, undefined, { coldBoot: true });
+  assert.deepEqual(f.calls.filter(c => c.args.includes("kill")).map(c => c.args), [["-P", "5038", "-t", "42", "emu", "kill"]]);
+  assert.deepEqual(f.launches.map(launch => launch.args.slice(0, 3)), [["-avd", "Pixel_35", "-no-snapshot"]]);
+  assert.ok(!f.launches[0].args.includes("-wipe-data"));
+  assert.equal(fresh.serial, "emulator-5560");
+});
+
+test("an unreadable IPv4 probe cannot authorize shutdown, and a wedged guest's serial cannot target its replacement", async () => {
+  const f = networkFixture();
+  f.network.addresses = () => "ip: unknown option";
+  await assert.rejects(f.emulator.recoverLeaseNetwork(f.target), { code: "emulator-network-unverified" });
+  assert.equal(f.state.sleeps, 0);
+  f.network.addresses = () => loopback;
+  const unhealthy = await f.emulator.recoverLeaseNetwork(f.target);
+  assert.ok(unhealthy);
+  f.state.entries[0] = { ...f.state.entries[0], transportId: "43" };
+  await assert.rejects(unhealthy.stop(), /disconnected/);
+  await assert.rejects(f.emulator.control(f.target, "launch", undefined, undefined, { coldBoot: true }), /started again/);
+  assert.equal(f.state.entries.length, 1);
+  assert.equal(f.launches.length, 0);
+});
+
+test("a stalled radio service reports its error and still checks for a wedged NIC", async () => {
+  const f = networkFixture();
+  const shell = f.state.networkShell!;
+  f.state.networkShell = (entry, command) => {
+    if (command === "svc wifi enable") throw new Error("Timed out");
+    return shell(entry, command);
+  };
+  await assert.rejects(f.emulator.recoverLeaseNetwork(f.target), { code: "emulator-radio-recovery-failed" });
+  assert.ok(!f.calls.some(c => c.args.includes("kill")));
+  f.network.addresses = () => loopback;
+  const unhealthy = await f.emulator.recoverLeaseNetwork(f.target);
+  assert.deepEqual(unhealthy?.diagnostics.radioErrors, ["svc wifi enable: Timed out"]);
+  assert.deepEqual(unhealthy?.diagnostics.interfaces.map(nic => nic.name), ["lo"]);
+});
 
 test("a shared Deck can enable CoreAudio for its full AVD while retaining the CI audio driver on other launches", async (t) => {
   const variable = "DEVICE_DECK_FULL_AVD_AUDIO";

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { isIPv4 } from "node:net";
 import { run, available } from "./process";
 import { androidBootReady, androidDisplayReady } from "./android-state";
 import { freezeAdbTransport } from "./scrcpy";
@@ -19,7 +20,26 @@ const avdName = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 const launchMarker = /^[a-f0-9]{32}$/;
 const launchProperty = "qemu.devdeck_launch";
 const lowRamMiB = 1536;
+const networkSettleRetries = 6;
 type Runner = typeof run;
+
+function guestInterfaces(output: string) {
+  const interfaces: { name: string; flags: string[]; ipv4: string[]; up: boolean }[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const header = /^\d+: ([^:]+):\s+<([^>]*)>/.exec(line);
+    if (header) {
+      const flags = header[2].split(",");
+      interfaces.push({
+        name: header[1], flags, ipv4: [],
+        up: flags.includes("UP") && !flags.includes("NO-CARRIER") && !/\bstate (?:DOWN|LOWERLAYERDOWN)\b/.test(line),
+      });
+    } else {
+      const address = /^\s+inet\s+([\d.]+)(?:\/\d+)?(?:\s|$)/.exec(line)?.[1];
+      if (address && isIPv4(address)) interfaces.at(-1)?.ipv4.push(address);
+    }
+  }
+  return interfaces;
+}
 export const isAndroidEmulator = (d: DeviceConfig) =>
   d.kind === "virtual" &&
   d.connection.type === "adb" &&
@@ -62,6 +82,52 @@ export class AndroidEmulators {
   ) {}
   adb() {
     return this.config().tools.adb || "adb";
+  }
+  /** Called only while preparing a new lease, once the running AVD has been resolved. */
+  async recoverLeaseNetwork(device: DeviceConfig) {
+    if (!isAndroidEmulator(device) || device.connection.type !== "adb" || !device.connection.avdName)
+      fail("emulator-identity-required", "Network recovery requires a resolved Android emulator.", 409);
+    const bounded: Runner = (binary, args) => this.execute(binary, args, 2000);
+    const adb = this.adb();
+    const { args, port, serial } = await freezeAdbTransport(device, adb, bounded);
+    const controls = [
+      ["cmd", "connectivity", "airplane-mode", "disable"],
+      ["svc", "wifi", "enable"],
+      ...(device.inputMode === "remote" ? [] : [["svc", "data", "enable"]]),
+      ["cmd", "connectivity", "set-chain3-enabled", "false"],
+    ];
+    const radioErrors: string[] = [];
+    for (const command of controls) {
+      // Older images print unsupported-command errors to stdout even on a failing exit.
+      try {
+        const result = await bounded(adb, [...args, "shell", ...command, "1>&2"]);
+        if (/\b(?:error|exception|failed)\b/i.test(result.stderr)) throw new Error(result.stderr.trim());
+      } catch (error) {
+        const message = (error as Error).message;
+        if (!/unknown (?:sub)?command|unsupported command|not (?:found|supported)|can't find service|no such service/i.test(message))
+          radioErrors.push(`${command.join(" ")}: ${message}`);
+      }
+    }
+    for (let attempt = 0; ; attempt++) {
+      const result = await bounded(adb, [...args, "shell", "ip", "-4", "addr", "show"]);
+      const interfaces = guestInterfaces(result.stdout.toString());
+      const live = interfaces.some(nic => nic.up && nic.name !== "lo" && !nic.flags.includes("LOOPBACK") &&
+        nic.ipv4.some(ip => !ip.startsWith("127.") && ip !== "0.0.0.0"));
+      if (live) {
+        if (radioErrors.length)
+          fail("emulator-radio-recovery-failed", `Could not restore network controls for ${device.name}: ${radioErrors.join(", ")}`, 502);
+        return;
+      }
+      // An unreadable listing is not evidence for killing the guest.
+      if (!interfaces.some(nic => nic.name === "lo" && nic.flags.includes("LOOPBACK") && nic.ipv4.length))
+        fail("emulator-network-unverified", `Could not read the guest IPv4 interfaces for ${device.name}.`, 502);
+      if (attempt === networkSettleRetries) return {
+        diagnostics: { avdName: device.connection.avdName, port, serial, interfaces, ...(radioErrors.length && { radioErrors }) },
+        // A replacement reusing this console port must never receive the kill.
+        stop: () => this.stopTransport(port, serial, args),
+      };
+      await this.sleep(1000);
+    }
   }
   async verifyMemoryProfile(resolved: DeviceConfig, execute = this.execute) {
     if (!usesAndroidLowRamProfile(resolved)) return;
@@ -518,6 +584,14 @@ export class AndroidEmulators {
       return undefined;
     }
   }
+  private async stopTransport(port: number, serial: string, args: string[]) {
+    await this.execute(this.adb(), [...args, "emu", "kill"]);
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if (!(await this.running(port)).some(entry => entry.serial === serial)) return true;
+      await this.sleep(1000);
+    }
+    fail("emulator-transition", "Android emulator is still closing. Refresh its status before trying again.", 409);
+  }
   private async closeAvd(d: DeviceConfig, port: number, pinTransport: boolean, ownership?: SimulatorLaunchOwnership) {
     try {
       const current = await this.locate(d);
@@ -529,12 +603,7 @@ export class AndroidEmulators {
         : ["-P", String(port), "-s", serial];
       if (ownership && await this.currentOwnershipMarker(d, serial, ownership, args) !== ownership.marker)
         fail("emulator-ownership-missing", "The running Android transport does not carry this launch's marker.", 409);
-      await this.execute(this.adb(), [...args, "emu", "kill"]);
-      for (let attempt = 0; attempt < 30; attempt++) {
-        if (!(await this.running(port)).some(entry => entry.serial === serial)) return true;
-        await this.sleep(1000);
-      }
-      fail("emulator-transition", "Android emulator is still closing. Refresh its status before trying again.", 409);
+      return await this.stopTransport(port, serial, args);
     } catch (error) {
       if (!ownership) throw error;
       // ADB can stall during discovery, pinning, shutdown or verification. Its serial can be reused.
@@ -552,7 +621,7 @@ export class AndroidEmulators {
       ownership?: SimulatorLaunchOwnership,
     ) => Promise<void>,
     ownership?: SimulatorLaunchOwnership,
-    launchOptions: { wipeData?: boolean; headless?: boolean; requireStopped?: boolean; pinTransport?: boolean } = {},
+    launchOptions: { wipeData?: boolean; headless?: boolean; requireStopped?: boolean; pinTransport?: boolean; coldBoot?: boolean } = {},
   ) {
     if (!isAndroidEmulator(d) || d.connection.type !== "adb")
       fail("unsupported-lifecycle", "This target is not an Android emulator.");
@@ -566,6 +635,8 @@ export class AndroidEmulators {
       fail("emulator-identity-pending", "This emulator's AVD identity is not available yet. Wait and refresh before launching or closing it.", 409);
     if ((launchOptions.wipeData || launchOptions.requireStopped) && current)
       fail("emulator-transition", "This AVD started again before cleanup. Close it before retrying; no data was erased.", 409);
+    if (launchOptions.coldBoot && current)
+      fail("emulator-transition", "This AVD started again before its network recovery cold boot.", 409);
     if (!c.avdName)
       fail(
         "emulator-identity-required",
@@ -597,7 +668,7 @@ export class AndroidEmulators {
           c.avdName,
           ...(launchOptions.wipeData ? ["-wipe-data"] : []),
           // Quick Boot snapshots contain the previous guest's RAM and hardware configuration.
-          ...(launchOptions.wipeData || lowRam ? ["-no-snapshot"] : []),
+          ...(launchOptions.wipeData || launchOptions.coldBoot || lowRam ? ["-no-snapshot"] : []),
           ...(lowRam ? ["-lowram", "-memory", String(lowRamMiB)] : []),
           ...(d.tags?.includes("android-full-ram") &&
           !launchOptions.headless &&

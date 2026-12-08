@@ -18,6 +18,12 @@ Physical devices must already be online. A stopped registered Apple simulator or
 
 After claiming the complete set, Device Deck gives each member up to two minutes to stabilize while it rechecks readiness and transient Android AVD identity. This wait belongs to the allocator; CI jobs and test suites do not add sleeps. A virtual device already starting remains externally owned and is never shut down by group cleanup. Device Deck records `startedByGroup` immediately before it launches a definitively stopped virtual device, and release restores only those recorded cold starts. Android group launches also receive a random, durable process marker before spawn. If ADB is still offline and cannot report the AVD identity during rollback, Device Deck may stop only the process carrying both that marker and the expected AVD name; an unmarked or ambiguous emulator remains untouched and cleanup stays pending. A timeout reports the affected group, alias, device, and last readiness detail, then rolls back the complete group.
 
+### Android emulator networking
+
+At the start of each single or group reservation, Device Deck turns off airplane mode, enables Wi-Fi and phone data, and disables the chain3 test firewall on images that support it. It checks the guest for an UP, non-loopback interface with an IPv4 address. A phone can qualify through Wi-Fi or cellular, and a TV can qualify through Ethernet even when the host has lost internet access.
+
+If the guest still lacks that interface after six one-second waits, Device Deck records an `android-network-recycle` event with the AVD name, ADB port, serial and observed interfaces. It shuts down that instance and cold boots the same AVD from its existing user data. If the replacement also fails the check, Device Deck closes it and fails the reservation. Retrying an active group request preserves the radio settings of the running test.
+
 ### Android emulator memory
 
 Add `android-low-ram` to an Android virtual device's tags to request **1,536 MiB of guest RAM** whenever Device Deck starts that AVD. The Android SDK emulator receives `-lowram -memory 1536 -no-snapshot`. A tagged launch cold boots from the existing user data and skips Quick Boot snapshot loading and saving. It uses the device's usual renderer, audio, input and installed apps. The host emulator process also uses memory for graphics and emulation, so its footprint can exceed the guest RAM setting.
@@ -112,7 +118,7 @@ Always release in the job's unconditional cleanup:
 devdeck release "$RUNNER_TEMP/device-reservation.json"
 ```
 
-Release requires the group credential, is idempotent, and closes every member session. Virtual devices that this group cold-started stay booted in the [warm pool](simulator-controls.md#warm-pool) for the next reservation; with the warm pool disabled they are shut down on release. Virtual devices that were already running stay running. A request with `"state": "offline"` still gets a cold start (`startedByGroup: true`). If the prewritten credential exists but admission definitely failed before creating a group, CLI release reports `not-found` successfully. An incorrect credential for an existing group still fails.
+Release requires the group credential, is idempotent, and closes every member session. Virtual devices that this group cold-started stay booted in the [warm pool](simulator-controls.md#warm-pool) for the next reservation; with the warm pool disabled they are shut down on release. Healthy virtual devices reused by the group stay running. A request with `"state": "offline"` still gets a cold start (`startedByGroup: true`). If the prewritten credential exists but admission definitely failed before creating a group, CLI release reports `not-found` successfully. An incorrect credential for an existing group still fails.
 
 Long-running agent work can extend the shared expiry:
 
