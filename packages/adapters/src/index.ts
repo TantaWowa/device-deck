@@ -695,9 +695,10 @@ export class Adapters {
       ownership?: SimulatorLaunchOwnership,
     ) => Promise<void>,
     ownership?: SimulatorLaunchOwnership,
+    options?: { coldBoot?: boolean; pinTransport?: boolean },
   ) {
     if (isAndroidEmulator(d))
-      return this.emulators.control(d, action, beforeLaunch, ownership);
+      return this.emulators.control(d, action, beforeLaunch, ownership, options);
     // A relaunch gets a fresh chance at input; the next input still recovers a stale companion.
     if (d.connection.type === "simulator") this.idbInput.reset(d.connection.udid);
     return controlSimulator(d, action, undefined, beforeLaunch);

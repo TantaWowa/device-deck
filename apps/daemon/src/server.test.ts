@@ -52,6 +52,7 @@ class TestAdapters extends Adapters {
   wakes: string[] = [];
   constructor() {
     super(() => config);
+    this.emulators.recoverLeaseNetwork = async () => undefined;
   }
   async prepareSimulator(device: DeviceConfig) { return device; }
   async diagnostics() {
@@ -462,6 +463,76 @@ const reserveWarmGroup = (deck: DeckService, groupId: string, selector: Record<s
   }) as Promise<any>;
 const releaseWarmGroup = (deck: DeckService, reserved: any) =>
   deck.execute("sessions.releaseGroup", { groupId: reserved.groupId, leaseToken: reserved.leaseToken });
+
+for (const group of [false, true]) {
+  for (const freshHealthy of [false, true]) {
+    test(`${group ? "group" : "single"} Android lease cold-restarts a lo-only AVD once and ${freshHealthy ? "hands off the new boot" : "rolls back a failed boot"}`, async t => {
+      const { deck, adapters, cleanup } = await setup();
+      t.after(cleanup);
+      await useAndroidAvd(deck);
+      const avdName = "Television_1080p";
+      const old = { type: "android-emulator" as const, avdName, marker: "a".repeat(32) };
+      const launch = { ...old, marker: "b".repeat(32) };
+      deck.store.putWarmDevice({ deviceId: "one", simulatorLaunch: old, lastUsedAt: Date.now() });
+      let serial = "emulator-5558";
+      const operations: string[] = [];
+      adapters.verifyIdentity = async d => {
+        assert.equal(d.connection.type, "adb");
+        return { ...d, connection: { ...d.connection, serial } };
+      };
+      adapters.emulators.recoverLeaseNetwork = async d => {
+        assert.equal(d.connection.type, "adb");
+        assert.equal(d.connection.serial, serial);
+        assert.ok(deck.store.sessions().some(s => s.deviceId === d.id && s.state === "active"));
+        operations.push(`check ${serial}`);
+        if (serial === "emulator-5560" && freshHealthy) return;
+        return { diagnostics: { avdName, serial, port: 5037, interfaces: [{ name: "lo", flags: ["UP", "LOOPBACK"], ipv4: ["127.0.0.1"], up: true }] },
+          stop: async () => { operations.push("stop wedged"); serial = ""; return true; } };
+      };
+      adapters.simulator = async (d, action, beforeLaunch, ownership, options) => {
+        if (action === "launch") {
+          assert.equal(serial, "");
+          assert.equal(options?.coldBoot, true);
+          await beforeLaunch?.(launch);
+          operations.push("cold boot");
+          serial = "emulator-5560";
+        } else {
+          assert.deepEqual(ownership, launch);
+          operations.push("close replacement");
+          serial = "";
+        }
+        return { deviceId: d.id, action, state: action === "launch" ? "booted" : "shutdown", changed: true };
+      };
+      const groupId = "test/android/network";
+      const claim = () => group ? reserveWarmGroup(deck, groupId, { device: "one" }) : reserve(deck);
+      const expected = ["check emulator-5558", "stop wedged", "cold boot", "check emulator-5560"];
+      if (freshHealthy) {
+        const lease = await claim();
+        if (group) {
+          assert.equal(lease.devices.device.connection.serial, "emulator-5560");
+          assert.equal(lease.devices.device.startedByGroup, true);
+          await claim(); // A replay belongs to the running test and must preserve its radio state.
+          await releaseWarmGroup(deck, lease);
+        } else {
+          await deck.execute("sessions.release", { sessionId: lease.session.id, leaseToken: lease.leaseToken });
+        }
+        assert.deepEqual(deck.store.warmDevice("one")?.simulatorLaunch, launch);
+      } else {
+        await assert.rejects(claim(), { code: "emulator-network-unhealthy" });
+        expected.push("close replacement");
+        assert.equal(serial, "");
+        assert.equal(deck.store.warmDevice("one"), undefined);
+        assert.ok(deck.store.sessions().every(s => s.state === "closed"));
+      }
+      assert.deepEqual(operations, expected);
+      const event = deck.store.events().find(e => e.action === "android-network-recycle");
+      assert.ok(event?.sessionId);
+      assert.equal(event.deviceId, "one");
+      assert.deepEqual(JSON.parse(event.detail), { reason: "no-live-ipv4-after-radio-recovery", avdName, serial: "emulator-5558",
+        port: 5037, interfaces: [{ name: "lo", flags: ["UP", "LOOPBACK"], ipv4: ["127.0.0.1"], up: true }] });
+    });
+  }
+}
 
 test("simulator preferences block Apple handoff until repair, leaving Android available", async (t) => {
   let blocked = true;

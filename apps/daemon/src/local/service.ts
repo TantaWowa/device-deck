@@ -16,7 +16,7 @@ import {
 } from "../../../../packages/config/src";
 import { UsbKeepAwake } from "../../../../packages/adapters/src/usb-keep-awake";
 import { androidAdbPort } from "../../../../packages/adapters/src/android-state";
-import { Adapters, root, isAndroidEmulator, usesAndroidLowRamProfile } from "../../../../packages/adapters/src";
+import { Adapters, root, isAndroidEmulator } from "../../../../packages/adapters/src";
 import { supportsWake } from "../../../../packages/core/src/remote";
 import {
   run,
@@ -408,6 +408,61 @@ export class DeckService {
       this.invalidateInventory(device.id);
     }
   }
+  private async prepareLeaseNetwork(
+    device: DeviceConfig,
+    session: Session,
+    validate: () => void,
+    recordGroupLaunch?: (launch: SimulatorLaunchOwnership) => void,
+  ) {
+    validate();
+    if (!isAndroidEmulator(device)) return device;
+    const unhealthy = await this.adapters.emulators.recoverLeaseNetwork(device);
+    if (!unhealthy) return device;
+
+    const event = { deviceId: device.id, sessionId: session.id, owner: session.owner };
+    let singleLaunch: SimulatorLaunchOwnership | undefined;
+    this.simulatorActions.set(device.id, "restart");
+    try {
+      const source = this.config.config.sources.find(s => s.id === device.captureSourceId);
+      if (source?.kind === "native") await this.capture.closeSource(source);
+      validate();
+      this.store.event({ ...event, action: "android-network-recycle",
+        detail: JSON.stringify({ reason: "no-live-ipv4-after-radio-recovery", ...unhealthy.diagnostics }) });
+      await unhealthy.stop();
+      this.store.dropWarmDevice(device.id);
+      await this.adapters.simulator(device, "launch", async (launch) => {
+        validate();
+        if (!launch) fail("emulator-ownership-missing", "Network recovery needs a marked Android launch.", 409);
+        if (recordGroupLaunch) recordGroupLaunch(launch);
+        else {
+          singleLaunch = launch;
+          this.store.putWarmDevice({ deviceId: device.id, simulatorLaunch: launch, lastUsedAt: Date.now() });
+        }
+      }, undefined, { coldBoot: true });
+      validate();
+      const fresh = await this.adapters.verifyIdentity(device);
+      const failed = await this.adapters.emulators.recoverLeaseNetwork(fresh);
+      if (failed)
+        fail("emulator-network-unhealthy", `${failed.diagnostics.avdName} still has no UP non-loopback IPv4 interface after one cold restart.`,
+          502, failed.diagnostics);
+      return fresh;
+    } catch (error) {
+      this.store.event({ ...event, action: "android-network-recycle-failed", detail: (error as Error).message });
+      // Failed groups restore their marked launches together during rollback.
+      if (singleLaunch) {
+        try {
+          await this.adapters.simulator(device, "close", undefined, singleLaunch, { pinTransport: true });
+        } catch (cleanupError) {
+          fail("cleanup-required", `${(error as Error).message} Could not close the replacement AVD: ${(cleanupError as Error).message}`, 502);
+        }
+        this.store.dropWarmDevice(device.id);
+      }
+      throw error;
+    } finally {
+      this.simulatorActions.delete(device.id);
+      this.invalidateInventory(device.id);
+    }
+  }
   private async readyGroupMember(
     groupId: string,
     alias: string,
@@ -433,9 +488,8 @@ export class DeckService {
       if (current.online) {
         try {
           const resolved = await this.adapters.verifyIdentity(current);
-          const simulatorMemoryProfile = await this.adapters.verifySimulatorMemoryProfile(resolved, this.simulatorMemoryProfile);
           this.preparingGroup(groupId, preparation);
-          return { device: { ...current, connection: resolved.connection }, simulatorMemoryProfile };
+          return { ...current, connection: resolved.connection };
         } catch (error) {
           if (!isTransientGroupIdentityError(error)) throw error;
           identityError = error;
@@ -912,7 +966,7 @@ export class DeckService {
                 "Wait for this emulator's AVD identity to become available before reserving it. Discover again or set its exact AVD name in Edit device.",
                 409,
               );
-            device = resolved;
+            device = { ...resolved, inputMode: d.inputMode ?? resolved.inputMode };
             const connection = {
               ...configured.connection,
               avdName: configured.connection.avdName || resolved.connection.avdName,
@@ -959,14 +1013,15 @@ export class DeckService {
             throw e;
           }
         });
-        if (!this.tracksApps(device) && !(this.simulatorMemoryProfile && device.connection.type === "simulator") && !usesAndroidLowRamProfile(device))
+        if (!this.tracksApps(device) && !(this.simulatorMemoryProfile && device.connection.type === "simulator") && !isAndroidEmulator(device))
           return reservation;
         try {
           return await this.queue(device.id).run(async () => {
-            this.store.validate(reservation.session.id, reservation.leaseToken);
-            await this.adapters.verifySimulatorMemoryProfile(device, this.simulatorMemoryProfile);
-            await this.snapshotReservationApps(reservation.session.id, device);
-            this.store.validate(reservation.session.id, reservation.leaseToken);
+            const validate = () => this.store.validate(reservation.session.id, reservation.leaseToken);
+            const ready = await this.prepareLeaseNetwork(device, reservation.session, validate);
+            await this.adapters.verifySimulatorMemoryProfile(ready, this.simulatorMemoryProfile);
+            await this.snapshotReservationApps(reservation.session.id, ready);
+            validate();
             return reservation;
           });
         } catch (error) {
@@ -1235,21 +1290,30 @@ export class DeckService {
             const member = claimed.group.members.find((item) => item.alias === alias)!;
             return this.queue(observed.id).run(async () => {
               try {
+                const groupId = claimed.group.id;
                 if (claimed.recycle.has(alias))
                   await this.recycleWarmDevice(
-                    claimed.group.id,
+                    groupId,
                     member.sessionId,
                     this.device(observed.id),
                     preparation,
                   );
                 const current = await this.readyGroupMember(
-                  claimed.group.id,
+                  groupId,
                   alias,
                   this.device(observed.id),
                   preparation,
                 );
-                await this.snapshotReservationApps(member.sessionId, current.device);
-                return { alias, member, ...current };
+                const device = await this.prepareLeaseNetwork(
+                  current,
+                  this.store.session(member.sessionId),
+                  () => this.preparingGroup(groupId, preparation),
+                  launch => this.markGroupMemberStarted(groupId, alias, current.id, preparation, launch),
+                );
+                const simulatorMemoryProfile = await this.adapters.verifySimulatorMemoryProfile(device, this.simulatorMemoryProfile);
+                this.preparingGroup(groupId, preparation);
+                await this.snapshotReservationApps(member.sessionId, device);
+                return { alias, member, device, simulatorMemoryProfile };
               } catch (error) {
                 if (!preparation.cancelled) {
                   preparation.cancelled = true;
