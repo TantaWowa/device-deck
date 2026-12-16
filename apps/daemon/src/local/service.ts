@@ -90,6 +90,19 @@ const transientGroupIdentityErrors = new Set([
 ]);
 const isTransientGroupIdentityError = (error: unknown) =>
   error instanceof DeckError && transientGroupIdentityErrors.has(error.code);
+function rethrowSimulatorTimeout(error: unknown, device: DeviceConfig, operation: string): never {
+  const connection = device.connection;
+  if (connection.type !== "simulator" || connection.os !== "tvos") throw error;
+  if (!(error instanceof DeckError) || error.code !== "adapter-failed" || !/: Timed out after \d+ seconds\.$/.test(error.message))
+    throw error;
+  fail(
+    error.code,
+    `${operation} on tvOS simulator ${device.name} (${connection.udid}) failed. ${error.message} ` +
+      `Check health on the same Deck with devdeck devices --device=${device.id} --json`,
+    error.status,
+    error.details,
+  );
+}
 const simulatorProgress = {
   launch: "Simulator booting…",
   close: "Closing simulator…",
@@ -1998,7 +2011,11 @@ export class DeckService {
     const at = Date.now(),
       mono = performance.now(),
       job = this.jobs.get(session.id);
-    await this.adapters.forDevice(this.device(session.deviceId)).input(args);
+    const device = this.device(session.deviceId);
+    await this.adapters.forDevice(device).input(args).catch((error) => {
+      const action = args.key ?? (args.text !== undefined ? "text" : "tap");
+      rethrowSimulatorTimeout(error, device, `Remote input (${action})`);
+    });
     const key =
       args.key ||
       (args.text !== undefined
@@ -2230,11 +2247,9 @@ export class DeckService {
     );
     this.store.putArtifact(a);
     try {
-      a.bytes = await this.capture.screenshot(
-        this.device(s.deviceId),
-        this.source(s),
-        a.path,
-      );
+      const device = this.device(s.deviceId);
+      a.bytes = await this.capture.screenshot(device, this.source(s), a.path)
+        .catch((error) => rethrowSimulatorTimeout(error, device, "Screenshot"));
       if (a.mode === "annotated") {
         a.cleanPath = a.path;
         a.path = a.path.replace(/\.png$/, "-annotated.png");
