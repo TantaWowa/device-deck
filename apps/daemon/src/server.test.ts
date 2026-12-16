@@ -3485,6 +3485,38 @@ test("renewal, expiry and takeover invalidate credentials while preserving owner
     await cleanup();
   }
 });
+test("tvOS input and screenshot timeouts identify the leased simulator and a read-only health check", async (t) => {
+  const { deck, adapters, capture, cleanup } = await setup();
+  t.after(cleanup);
+  await useSimulator(deck);
+  const held = await reserve(deck);
+  const lease = { sessionId: held.session.id, leaseToken: held.leaseToken };
+  adapters.input = async () => { throw new DeckError("adapter-failed", "/fixture/idb: Timed out after 15 seconds.", 502); };
+  capture.screenshot = async () => { throw new DeckError("adapter-failed", "xcrun: Timed out after 15 seconds.", 502); };
+
+  const timeout = (operation: string, command: string) => ({
+    code: "adapter-failed",
+    status: 502,
+    message: `${operation} on tvOS simulator one (F4B9CA01-BA57-40A0-984D-38B7F91AB8A1) failed. ` +
+      `${command}: Timed out after 15 seconds. Check health on the same Deck with devdeck devices --device=one --json`,
+  });
+  await assert.rejects(deck.execute("remote.input", { ...lease, key: "Back" }), timeout("Remote input (Back)", "/fixture/idb"));
+  await assert.rejects(deck.execute("remote.input", { ...lease, text: "private text" }), timeout("Remote input (text)", "/fixture/idb"));
+  await assert.rejects(deck.execute("remote.input", { ...lease, x: 1, y: 2 }), timeout("Remote input (tap)", "/fixture/idb"));
+  await assert.rejects(deck.execute("captures.screenshot", lease), timeout("Screenshot", "xcrun"));
+  assert.equal(deck.store.artifacts()[0].error, timeout("Screenshot", "xcrun").message);
+
+  const failure = new DeckError("adapter-failed", "idb: connection lost", 502);
+  adapters.input = async () => { throw failure; };
+  await assert.rejects(deck.execute("remote.input", { ...lease, key: "Home" }), error => error === failure);
+  await deck.execute("sessions.release", lease);
+
+  const other = await reserve(deck, "two");
+  const android = { sessionId: other.session.id, leaseToken: other.leaseToken };
+  capture.screenshot = async () => { throw new DeckError("adapter-failed", "adb: Timed out after 15 seconds.", 502); };
+  await assert.rejects(deck.execute("captures.screenshot", android), { message: "adb: Timed out after 15 seconds." });
+  await deck.execute("sessions.release", android);
+});
 test("logging off stores no new text and capture trash/purge removes original and sidecars", async () => {
   const { deck, capture, cleanup } = await setup();
   capture.resolveStop = () => {};
