@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { pairedDecks, fixtureImage } from "../../../tests/decks";
+import { deckFixture, pairedDecks, fixtureImage } from "../../../tests/decks";
 import { downloadCapture } from "./decks";
 
 const exec = promisify(execFile);
@@ -64,6 +64,22 @@ test("MCP discovers remote Decks and returns a remote screenshot inline without 
   assert.equal(f.local.deck.store.sessions().length, 0);
   await invoke("sessions_release", lease);
   assert.equal(f.host.deck.store.session(data.session.id).state, "closed");
+});
+
+test("CLI accepts a dash-prefixed lease token and rejects a missing lease value", async (t) => {
+  const f = await deckFixture("Local"); t.after(f.close);
+  const env = { ...process.env, DEVICE_DECK_HOME: f.directory, DEVICE_DECK_TARGET: "local" };
+  const leaseToken = "-" + "A".repeat(42);
+  await f.deck.execute("sessions.reserveGroup", {
+    version: 1, groupId: "cli/dash", leaseToken, owner: "CLI test", reason: "Check lease parsing",
+    requests: { television: { selector: { device: "tv" } } },
+  });
+  const [session] = f.deck.store.sessions();
+  const screenshot = (...args: string[]) => exec(process.execPath, [
+    "--import", "tsx", "apps/cli/src/index.ts", "screenshot", "--session", session.id, "--lease", ...args, "--json",
+  ], { env });
+  await assert.rejects(screenshot(), (error: { code?: number }) => error.code === 2);
+  assert.equal(JSON.parse((await screenshot(leaseToken)).stdout).status, "completed");
 });
 
 test("CLI download preserves default EEXIST and supports opt-in --overwrite safely", async (t) => {

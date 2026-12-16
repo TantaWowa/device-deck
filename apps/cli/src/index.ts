@@ -166,7 +166,13 @@ const optionTypes: Record<string, { type: "string" | "boolean" }> =
 for (const key of ["fleet", "json", "help", "clipboard", "yes", "mux", "browser", "version", "tailscale", "revoke", "stale-virtual", "overwrite"])
   optionTypes[key] = { type: "boolean" };
 try {
+  const args = process.argv.slice(2);
+  for (let i = 0; i + 1 < args.length && args[i] !== "--"; i++) {
+    if (args[i] === "--lease" && /^-[A-Za-z0-9_-]{42}$/.test(args[i + 1]))
+      args.splice(i, 2, `--lease=${args[i + 1]}`);
+  }
   const { values: v, positionals: p } = parseArgs({
+    args,
     allowPositionals: true,
     options: optionTypes,
   });
